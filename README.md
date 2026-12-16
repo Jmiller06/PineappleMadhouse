@@ -1,6 +1,6 @@
 # Pineapple Madhouse
 
-A multiplayer arena FPS with an emphasis on mobility and arcadey action. This is the first prototype: one map, two weapons, bots, and player-hosted games for 1 to 8 players.
+A multiplayer arena FPS with an emphasis on mobility and arcadey action. This is the first prototype: one map and an editor for making more, two weapons, bots, and player-hosted games for 1 to 8 players.
 
 Built with C# and [MonoGame](https://monogame.net/) (DesktopGL). All textures, the font and the sounds are generated in code, so there is no content pipeline to set up.
 
@@ -58,11 +58,42 @@ Good to know:
 - A host only lets in players on the same version, and tells the others which version each side has.
 - A copy run with `dotnet run` (not installed) never updates itself, and `--no-update` turns the check off. It uses [Velopack](https://velopack.io) (`Source/Updater.cs`, `.github/workflows/release.yml`).
 
+## Map editor
+
+Pick **Map editor** on the main menu. It opens whichever map the menu is showing, so use the arrows next to the map name first if you want to start from a different one.
+
+You fly around the arena and build it out of five kinds of piece: boxes, ramps, jump pads, spawn points and decor. The **symmetry** setting copies everything you place around the centre, so you only build one side. It can be off, mirrored left to right, mirrored both ways, rotated two ways or rotated four ways, and you can change it at any time.
+
+| Input | Action |
+| --- | --- |
+| Hold right mouse, W A S D, E / Q | Look, fly, up / down. Shift flies faster. T jumps to a top view. |
+| 1 to 6 | Tools: select, box, ramp, pad, spawn, decor |
+| Left drag (box, ramp) | Draw the footprint on whatever surface is under the mouse. A plain click makes a 2 by 2. |
+| Left click (pad, spawn, decor) | Place one |
+| Left click or drag (select) | Pick a piece, or drag it around. Clicking a copy picks the piece it came from. |
+| Mouse wheel | Height of the next piece or the selected one (hold Alt for 0.1 m steps). On a pad it sets the boost. |
+| [ and ], or click a swatch in the panel | Texture (the keys also change the kind of decor) |
+| R | Turn a ramp, a spawn or decor |
+| Arrows, PgUp / PgDn | Move the selected piece by one grid step |
+| Shift + arrow, Alt + arrow | Grow or shrink the selected piece on that side |
+| Ctrl+D, Del | Duplicate, delete |
+| G, Y | Grid size, symmetry |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+S | Save |
+| F5 | Play the map right now. F5 or Esc brings you back. |
+| Esc | Map menu: name, arena size, wall height, open another map, new map, exit |
+
+Maps are small JSON files, one piece per line, so they are easy to read and to edit by hand. The editor saves them to your own maps folder (`%APPDATA%\PineappleMadhouse\Maps` on Windows, `~/.config/PineappleMadhouse/Maps` on Linux); the map menu has a button that opens it. To ship a map with the game, copy its file into the `Maps` folder of this repo.
+
+To play on a map, pick it with the arrows on the main menu and host. The host sends the map to everyone who joins, so the other players do not need the file.
+
 ## Code map
 
 | File | What is in it |
 | --- | --- |
-| `Source/Level.cs` | The arena (defined for one quadrant, rotated four ways), collision and ray casts |
+| `Source/MapData.cs` | Maps: the pieces, symmetry, the JSON format, the built-in arena and the map folders |
+| `Source/Level.cs` | A map made solid (pieces copied by symmetry, floor and walls), collision and ray casts |
+| `Source/Editor.cs` | The map editor |
 | `Source/Sim.cs` | Tuning numbers, movement, hit zones, the host's match rules and the bot brain |
 | `Source/Session.cs` | Networking (LiteNetLib): host and client sessions behind one interface |
 | `Source/Game1.cs`, `Source/Game1.Draw.cs` | Input, the local player, rendering, HUD and menus |

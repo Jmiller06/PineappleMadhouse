@@ -407,7 +407,8 @@ namespace PineappleMadhouse
             Vector3 flat = me.Pos - wander; flat.Y = 0;
             if (repick <= 0 || flat.Length() < 1.5f)
             {
-                wander = new Vector3(R(-21, 21), 0, R(-21, 21)); repick = R(2f, 5f);
+                float span = m.Level.Half - 3;
+                wander = new Vector3(R(-span, span), 0, R(-span, span)); repick = R(2f, 5f);
             }
             if (strafeTimer <= 0) { strafe = rng.Next(3) - 1; strafeTimer = R(0.4f, 1.4f); }
 
