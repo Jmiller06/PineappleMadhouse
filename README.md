@@ -72,7 +72,7 @@ You fly around the arena and build it out of five kinds of piece: boxes, ramps, 
 | Left click (pad, spawn, decor) | Place one |
 | Left click or drag (select) | Pick a piece, or drag it around. Clicking a copy picks the piece it came from. |
 | Mouse wheel | Height of the next piece or the selected one (hold Alt for 0.1 m steps). On a pad it sets the boost. |
-| [ and ] | Texture, or the kind of decor |
+| [ and ], or click a swatch in the panel | Texture (the keys also change the kind of decor) |
 | R | Turn a ramp, a spawn or decor |
 | Arrows, PgUp / PgDn | Move the selected piece by one grid step |
 | Shift + arrow, Alt + arrow | Grow or shrink the selected piece on that side |

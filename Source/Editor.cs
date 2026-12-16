@@ -604,6 +604,25 @@ namespace PineappleMadhouse
             sb.Draw(atlas, new Rectangle(x, y, size, size), new Rectangle(tile % Tiles.PerRow * Tiles.Size, tile / Tiles.PerRow * Tiles.Size, Tiles.Size, Tiles.Size), Color.White);
         }
 
+        /// <summary>A clickable grid of every block texture, with the current one framed. Returns the y below it.</summary>
+        int TilePalette(int current, int x, int y, int w, Action<int> pick)
+        {
+            int u = UiScale; const int perRow = 8;
+            int cell = w / perRow, size = cell - 2 * u;
+            Text(MapData.TileNames[current].ToUpperInvariant() + "  (CLICK OR [ ])", x, y, 1, Color.White); y += 11 * u;
+            for (int i = 0; i < BlockTiles.Length; i++)
+            {
+                int tile = BlockTiles[i];
+                var r = new Rectangle(x + i % perRow * cell, y + i / perRow * cell, size, size);
+                bool hover = IsMouseVisible && r.Contains(ms.Position);
+                if (tile == current || hover)
+                    Fill(new Rectangle(r.X - u, r.Y - u, size + 2 * u, size + 2 * u), tile == current ? new Color(255, 230, 60) : new Color(255, 60, 200));
+                TileSwatch(tile, r.X, r.Y, size);
+                if (hover && uiClick) { sfx.Play(sfx.Click); pending = () => pick(tile); }
+            }
+            return y + (BlockTiles.Length + perRow - 1) / perRow * cell + 2 * u;
+        }
+
         static string F(float v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
 
         void DrawEditorUi(Matrix view, Matrix proj)
@@ -644,8 +663,7 @@ namespace PineappleMadhouse
                     case PieceType.Box:
                     case PieceType.Ramp:
                         Text(F(s.X) + " X " + F(s.Z) + " M, " + F(s.Y) + " TALL", x, y, 1, Color.White); y += 10 * u;
-                        Text("BASE AT " + F(sel.Min.Y) + " M", x, y, 1, Color.White); y += 10 * u;
-                        TileSwatch(sel.Tile, x, y, 12 * u); Text(MapData.TileNames[sel.Tile].ToUpperInvariant() + "  [ ]", x + 16 * u, y + 2 * u, 1, Color.White); y += 16 * u;
+                        y = TilePalette(sel.Tile, x, y, w, t => { if (EdSelected != null && EdSelected.Tile != t) { EdPush(); EdSelected.Tile = t; EdRebuild(); } });
                         if (sel.Type == PieceType.Ramp) { Text("RISES TOWARD " + DirLabels[sel.Dir], x, y, 1, Color.White); y += 10 * u; }
                         break;
                     case PieceType.Pad:
@@ -666,7 +684,7 @@ namespace PineappleMadhouse
                     sel.Type == PieceType.Box || sel.Type == PieceType.Ramp ? "ALT+ARROW: SHRINK A SIDE" : null,
                     sel.Type == PieceType.Box || sel.Type == PieceType.Ramp ? "WHEEL: HEIGHT (ALT FINE)" : null,
                     sel.Type == PieceType.Ramp ? "R: TURN THE RAMP" : sel.Type == PieceType.Decor ? "R OR WHEEL: TURN IT" : null,
-                    "CTRL+D: DUPLICATE", "DEL: DELETE", "F: LOOK AT IT" };
+                    "CTRL+D: COPY - DEL: DELETE" };
                 foreach (var h in help) if (h != null) { Text(h, x, y, 1, grey); y += 10 * u; }
             }
             else
@@ -679,7 +697,7 @@ namespace PineappleMadhouse
                     case Tool.Ramp:
                         int tile = edTool == Tool.Ramp ? edRampTile : edTile;
                         Text("HEIGHT " + F(edHeight) + " M  (WHEEL)", x, y, 1, Color.White); y += 10 * u;
-                        TileSwatch(tile, x, y, 12 * u); Text(MapData.TileNames[tile].ToUpperInvariant() + "  [ ]", x + 16 * u, y + 2 * u, 1, Color.White); y += 16 * u;
+                        y = TilePalette(tile, x, y, w, t => { if (edTool == Tool.Ramp) edRampTile = t; else edTile = t; });
                         if (edTool == Tool.Ramp) { Text("RISES TOWARD " + DirLabels[edDir] + " (R)", x, y, 1, Color.White); y += 10 * u; }
                         help = new[] { "DRAG ON ANY SURFACE TO", "DRAW THE FOOTPRINT.", "A CLICK MAKES A 2 X 2." };
                         break;
