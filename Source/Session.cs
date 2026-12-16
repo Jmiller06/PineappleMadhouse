@@ -44,6 +44,8 @@ namespace PineappleMadhouse
         public bool ShowNotice => Notice != null && NoticeLeft > 0;
         /// <summary>One bit per level pickup, set while it is there to grab.</summary>
         public ulong PickupsUp = ulong.MaxValue;
+        /// <summary>Items players dropped when they died.</summary>
+        public List<Drop> Drops = new List<Drop>();
         protected void Say(string notice, float seconds) { Notice = notice; NoticeLeft = seconds; }
         public abstract bool IsHost { get; }
         public abstract IList<Player> Players { get; }
@@ -85,6 +87,7 @@ namespace PineappleMadhouse
             Level = new Level(map);
             packedMap = map.Pack();
             Match = new Match(Level, seed);
+            Drops = Match.Drops;
             LocalId = Match.AddPlayer(NetX.CleanName(name), false).Id;
             if (!networked) return;
             var l = new EventBasedNetListener();
@@ -183,6 +186,8 @@ namespace PineappleMadhouse
                     w.Put(p.Pos); w.Put(p.Yaw); w.Put(p.Pitch); w.Put(p.Name, 16);
                 }
                 w.Put(PickupsUp);
+                w.Put((byte)Match.Drops.Count);
+                foreach (var d in Match.Drops) { w.Put((byte)d.Kind); w.Put(d.Pos); w.Put(d.TimeLeft); }
                 net.SendToAll(w, DeliveryMethod.Sequenced);
             }
         }
@@ -314,6 +319,9 @@ namespace PineappleMadhouse
                     }
                     players.RemoveAll(p => !p.Seen);
                     PickupsUp = r.GetULong();
+                    int drops = r.GetByte();
+                    Drops.Clear();
+                    for (int i = 0; i < drops; i++) Drops.Add(new Drop { Kind = r.GetByte(), Pos = r.GetV3(), TimeLeft = r.GetFloat() });
                     break;
                 }
             }

@@ -64,7 +64,7 @@ namespace PineappleMadhouse
         string nameText = "PLAYER", addrText = "127.0.0.1", menuError = "";
         int focus;
 
-        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup|boots|rocket] [frames]: renders a frame to a file and exits. Used for testing.
+        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup|boots|rocket|drops] [frames]: renders a frame to a file and exits. Used for testing.
         readonly string demoPath, demoMode = "game";
         readonly int demoFrames = 240;
         int frame;
@@ -112,7 +112,14 @@ namespace PineappleMadhouse
             {
                 StartHost(false);
                 if (demoMode == "rocket") session.AddBot();
-                else if (demoMode != "pickup" && demoMode != "boots" && demoMode != "smg") for (int i = 0; i < 7; i++) session.AddBot();
+                else if (demoMode == "drops")
+                {
+                    // Screenshot: what a player who died holding both pickups leaves behind.
+                    var m = ((HostSession)session).Match;
+                    m.Drops.Add(new Drop { Kind = Tuning.PickupSmg, Pos = new Vector3(-1.6f, 0, -1.2f), Ammo = 41 });
+                    m.Drops.Add(new Drop { Kind = Tuning.PickupBoots, Pos = new Vector3(0.9f, 0, -2.4f), TimeLeft = 18 });
+                }
+                else if (demoMode != "pickup" && demoMode != "boots" && demoMode != "smg" && demoMode != "drops") for (int i = 0; i < 7; i++) session.AddBot();
             }
         }
 
@@ -452,15 +459,26 @@ namespace PineappleMadhouse
                     for (int i = 0; i < 24; i++) Burst(e.P1 + new Vector3(0, 1f, 0), 1, bootsUp ? new Color(80, 230, 90) : new Color(70, 140, 255), 4f);
                     if (e.A == me.Id && bootsUp)
                     {
-                        mover.GiveBoots();
+                        mover.GiveBoots(e.P2.Y > 0 ? e.P2.Y : Tuning.BootsTime);
                         bannerText = "ROCKET BOOTS! HOLD SHIFT TO BOOST, HOLD SPACE IN THE AIR TO FLY"; bannerT = 2.5f;
                         sfx.Play(sfx.Pickup, 1, 0.3f);
                     }
                     else if (e.A == me.Id)
                     {
-                        hasSmg = true; smgMag = Tuning.SmgMag; smgSpare = Tuning.SmgSpare; smgReloadT = 0; bloom = 0;
-                        weapon = Weapon.Smg; reloadT = 0;
-                        bannerText = "SUBMACHINE GUN! HOLD CLICK TO SPRAY"; bannerT = 2;
+                        // The host says how many rounds came with it: a full load from the floor, or what was left in a dropped one.
+                        int got = e.P2.X > 0 ? (int)e.P2.X : Tuning.SmgMag + Tuning.SmgSpare;
+                        if (hasSmg)
+                        {
+                            int total = Math.Min(Tuning.SmgMag + Tuning.SmgSpare, smgMag + smgSpare + got);
+                            smgSpare = total - smgMag;
+                            bannerText = "+" + got + " SMG ROUNDS"; bannerT = 1.5f;
+                        }
+                        else
+                        {
+                            hasSmg = true; smgMag = Math.Min(Tuning.SmgMag, got); smgSpare = got - smgMag; smgReloadT = 0; bloom = 0;
+                            weapon = Weapon.Smg; reloadT = 0;
+                            bannerText = "SUBMACHINE GUN! HOLD CLICK TO SPRAY"; bannerT = 2;
+                        }
                         sfx.Play(sfx.Pickup);
                     }
                     else sfx.Play(sfx.Pickup, Vol(e.P1) * 0.5f);

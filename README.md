@@ -34,11 +34,11 @@ Strafing in the air while turning builds speed, the way it does in the old arena
 
 - **Bolt-action rifle.** No magazine. It holds one round and you load each one by hand. One headshot kills, two chest shots kill, four shots anywhere else kill.
 - **Shillelagh.** Two hits from the front kill, one from behind. You run a little faster with it out.
-- **Submachine gun (pickup).** Walk over the gun spinning above a blue star to grab it. Fully automatic and very fast, with a 30-round magazine and two spare magazines. No zoom, and it sprays: the shots spread wider the longer you hold the trigger and when you're in the air. Four headshots, six chest hits or nine other hits kill. You drop it when you die or run dry, and the pickup comes back 20 seconds after someone takes it.
+- **Submachine gun (pickup).** Walk over the gun spinning above a blue star to grab it. Fully automatic and very fast, with a 30-round magazine and two spare magazines. No zoom, and it sprays: the shots spread wider the longer you hold the trigger and when you're in the air. Four headshots, six chest hits or nine other hits kill. If you die holding it, it drops where you fell with the rounds it had left, and stays there until someone grabs it. It's gone for good if you run it dry. The pickup on the map comes back 20 seconds after someone takes it.
 
 ### Rocket boots (pickup)
 
-Steel-toed work boots with space-shuttle boosters, hovering over a green star. They last 30 seconds and hold 3 seconds of fuel, which tops back up while you're on the ground and off the boost. Hold **Shift** to keep a dash going at boost speed, or double jump and keep holding **Space** to fly straight up. Flames and smoke blast out of the back while they fire. You lose them when you die. An invisible barrier above the outer walls keeps fliers in the arena.
+Steel-toed work boots with space-shuttle boosters, hovering over a green star. They last 30 seconds and hold 3 seconds of fuel, which tops back up while you're on the ground and off the boost. Hold **Shift** to keep a dash going at boost speed, or double jump and keep holding **Space** to fly straight up. Flames and smoke blast out of the back while they fire. If you die wearing them, they drop where you fell, still counting down, and vanish when their time runs out. An invisible barrier above the outer walls keeps fliers in the arena.
 
 ### Multiplayer
 

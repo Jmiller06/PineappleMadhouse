@@ -40,7 +40,7 @@ namespace PineappleMadhouse
                 eye = new Vector3(9.6f, 1.5f, -3.4f);
                 camYaw = Tuning.YawTo(new Vector3(10.3f, 0, -1) - eye); camPitch = -0.05f;
             }
-            else if (demoMode == "pickup")
+            else if (demoMode == "pickup" || demoMode == "drops")
             {
                 // Close-up of the SMG pickup under the disco platform.
                 eye = new Vector3(1.5f, 1.25f, 2.2f);
@@ -76,13 +76,13 @@ namespace PineappleMadhouse
 
             DrawWorld(view, proj, eye, me);
             if (screen == Screen.Editor) DrawEditorWorld(view, proj);
-            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup" && demoMode != "boots" && demoMode != "rocket") DrawViewModel(view, aspect);
+            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup" && demoMode != "drops" && demoMode != "boots" && demoMode != "rocket") DrawViewModel(view, aspect);
 
             sb.Begin(samplerState: SamplerState.PointClamp);
             if (screen == Screen.Menu) { if (optionsOpen) DrawOptions(); else DrawMenu(); }
             else if (screen == Screen.Connecting) { Panel(new Rectangle(0, VH / 2 - 30 * UiScale, VW, 60 * UiScale)); TextC(session is ClientSession cs && cs.Connected ? "GETTING THE MAP FROM THE HOST..." : "KNOCKING ON " + addrText + " ...", VH / 2 - 8 * UiScale, 2, Color.White); TextC("ESC TO GIVE UP", VH / 2 + 12 * UiScale, 1, Color.Gray); }
             else if (screen == Screen.Editor) DrawEditorUi(view, proj);
-            else if (me != null && demoMode != "pickup" && demoMode != "boots" && demoMode != "rocket") DrawHud(me, view, proj);
+            else if (me != null && demoMode != "pickup" && demoMode != "drops" && demoMode != "boots" && demoMode != "rocket") DrawHud(me, view, proj);
             sb.End();
             uiClick = false;
 
@@ -130,6 +130,14 @@ namespace PineappleMadhouse
             foreach (var d in lvl.Decor) DrawDecor(d);
             ulong up = screen == Screen.Playing ? session.PickupsUp : ulong.MaxValue;
             for (int i = 0; i < lvl.Pickups.Count; i++) DrawPickup(lvl.Pickups[i], (up >> i & 1) != 0, i);
+            if (screen == Screen.Playing)
+                for (int i = 0; i < session.Drops.Count; i++)
+                {
+                    Drop d = session.Drops[i];
+                    // Dropped boots blink when they're about to vanish.
+                    if (d.Kind == Tuning.PickupBoots && d.TimeLeft < 5 && (int)(time * 8) % 2 == 0) continue;
+                    DrawPickupItem(d.Pos, d.Kind, 0.55f, 7 + i);
+                }
 
             if (screen == Screen.Playing)
                 foreach (var p in session.Players)
@@ -215,16 +223,25 @@ namespace PineappleMadhouse
         void DrawPickup(PickupSpot s, bool there, int index)
         {
             Vector3 c = s.Pos + new Vector3(0, 0.03f, 0);
-            float glow = 0.8f + 0.2f * (float)Math.Sin(time * 3 + index);
-            bool boots = s.Kind == Tuning.PickupBoots;
-            Color rim = boots ? new Color(150, 255, 140) : new Color(120, 190, 255), fill = boots ? new Color(30, 200, 50) : new Color(25, 90, 255);
+            Color fill = s.Kind == Tuning.PickupBoots ? new Color(30, 200, 50) : new Color(25, 90, 255);
             if (!there)
             {
                 FlatStar(c, 0.9f, 0, new Color(fill.R / 3, fill.G / 3, fill.B / 3, 140));
                 return;
             }
-            FlatStar(c, 1.1f, 0, new Color(rim.ToVector3() * glow));
-            FlatStar(c + new Vector3(0, 0.01f, 0), 0.9f, 0, new Color(fill.ToVector3() * glow));
+            DrawPickupItem(s.Pos, s.Kind, 1, index);
+        }
+
+        /// <summary>The spinning, bobbing item over its star. starSize 1 is a map pickup; dropped items get a smaller star.</summary>
+        void DrawPickupItem(Vector3 pos, int kind, float starSize, int index)
+        {
+            var s = new PickupSpot { Pos = pos, Kind = kind };
+            Vector3 c = s.Pos + new Vector3(0, 0.03f, 0);
+            float glow = 0.8f + 0.2f * (float)Math.Sin(time * 3 + index);
+            bool boots = s.Kind == Tuning.PickupBoots;
+            Color rim = boots ? new Color(150, 255, 140) : new Color(120, 190, 255), fill = boots ? new Color(30, 200, 50) : new Color(25, 90, 255);
+            FlatStar(c, 1.1f * starSize, 0, new Color(rim.ToVector3() * glow));
+            FlatStar(c + new Vector3(0, 0.01f, 0), 0.9f * starSize, 0, new Color(fill.ToVector3() * glow));
             float bob = 0.12f * (float)Math.Sin(time * 2.2f + index);
             float spin = time * 1.1f + index;
             if (boots)

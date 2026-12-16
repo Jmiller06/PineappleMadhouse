@@ -168,7 +168,58 @@ namespace PineappleMadhouse
                 a.Pos = new Vector3(0, 0, 12); pm.Tick(Tuning.BootsTime); Check(!a.Boots, "the host takes them off again after 30 s");
             }
 
+            Console.WriteLine("Dropping pickups");
+            {
+                var pm = Duel(out Player a, out Player v);
+                v.SmgAmmo = 47; v.BootsLeft = 12; v.Boots = true;
+                for (int i = 0; i < 2; i++) { pm.Tick(Tuning.ReloadTime); pm.HandleShot(a, a.EyePos, v.Pos + new Vector3(0, 1.2f, 0), v.Id, HitZone.Chest); }
+                var smgDrop = pm.Drops.Find(d => d.Kind == Tuning.PickupSmg); var bootDrop = pm.Drops.Find(d => d.Kind == Tuning.PickupBoots);
+                Check(!v.Alive && pm.Drops.Count == 2 && smgDrop != null && smgDrop.Ammo == 47 && bootDrop != null && Math.Abs(bootDrop.TimeLeft - (12 - 2 * Tuning.ReloadTime)) < 0.01f
+                    && Math.Abs(smgDrop.Pos.Y) < 0.01f && Vector3.Distance(smgDrop.Pos, new Vector3(0, 0, 10)) < 1,
+                    "dying drops the SMG with its 47 rounds and the boots with the seconds they had left, where you fell");
+                pm.Events.Clear();
+                a.Pos = smgDrop.Pos; pm.Tick(0.01f);
+                var got = pm.Events.Find(e => e.Type == EvType.Pickup);
+                Check(a.SmgAmmo == 47 && got.A == a.Id && (int)got.P2.X == 47 && pm.Drops.Count == 1, "picking the dropped SMG up gives its 47 rounds, and tells the player so");
+                a.Pos = new Vector3(0, 0, 20); pm.Tick(6);
+                Check(pm.Drops.Count == 1 && pm.Drops[0].TimeLeft < 6.1f, "dropped boots keep counting down on the floor");
+                pm.Tick(4);
+                Check(pm.Drops.Count == 0, "and vanish when their time runs out");
+                a.SmgAmmo = 80; v.Pos = new Vector3(5, 0, 5);
+                pm.Drops.Add(new Drop { Kind = Tuning.PickupSmg, Pos = new Vector3(0, 0, 20), Ammo = 30 }); pm.Tick(0.01f);
+                Check(a.SmgAmmo == Tuning.SmgMag + Tuning.SmgSpare, "an SMG picked up on top of yours tops up your rounds, to a full load at most");
+            }
+
             Console.WriteLine("Bots");
+            {
+                // One bot alone in the arena should go and get both pickups: the SMG under the platform and the boots on top.
+                var solo = new Match(lvl, 99);
+                var sb = solo.AddBot();
+                sb.Pos = new Vector3(15, 0, 15); sb.Mover.Reset(sb.Pos);
+                float gotSmg = -1, gotBoots = -1, flew = 0;
+                for (int i = 0; i < 60 * 60 && (gotSmg < 0 || gotBoots < 0); i++)
+                {
+                    solo.Tick(1f / 60f);
+                    if (sb.Thrust && !sb.Mover.Grounded) flew += 1f / 60f;
+                    foreach (var e in solo.Events) if (e.Type == EvType.Pickup) { if (e.Kind == Tuning.PickupBoots) gotBoots = solo.Time; else gotSmg = solo.Time; }
+                    solo.Events.Clear();
+                }
+                Check(gotSmg > 0 && gotBoots > 0 && gotBoots < 25, $"a bot on its own goes and gets the SMG ({gotSmg:0.0} s) and the boots on the platform ({gotBoots:0.0} s)");
+                // Bots with boots fly up to pickups that are overhead.
+                var flyer = new Match(lvl, 5);
+                var fb = flyer.AddBot(); fb.Pos = new Vector3(3, 0, -9); fb.Mover.Reset(fb.Pos);
+                flyer.PickupTimer[0] = 1000; // only the boots on top are up for grabs
+                fb.BootsLeft = 20; fb.Boots = true; fb.Mover.GiveBoots(20); fb.SmgAmmo = 90;
+                fb.BootsLeft = 5; // wants a fresh pair
+                float reached = -1;
+                for (int i = 0; i < 60 * 20 && reached < 0; i++)
+                {
+                    flyer.Tick(1f / 60f);
+                    foreach (var e in flyer.Events) if (e.Type == EvType.Pickup && e.Kind == Tuning.PickupBoots) reached = flyer.Time;
+                    flyer.Events.Clear();
+                }
+                Check(reached > 0 && reached < 10, $"a bot with rocket boots reaches the boots on top of the platform ({reached:0.0} s)");
+            }
             var match = new Match(lvl, 1234);
             for (int i = 0; i < 9; i++) match.AddBot();
             Check(match.Players.Count == 8, "bots stop at 8 players");

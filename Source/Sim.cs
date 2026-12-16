@@ -56,6 +56,12 @@ namespace PineappleMadhouse
         public static int RifleDamage(HitZone z) => z == HitZone.Head ? HeadDamage : z == HitZone.Chest ? ChestDamage : z == HitZone.Limb ? LimbDamage : 0;
     }
 
+    /// <summary>Something a player dropped when they died: an SMG with its rounds, or rocket boots with their time left.</summary>
+    public class Drop
+    {
+        public int Kind; public Vector3 Pos; public int Ammo; public float TimeLeft;
+    }
+
     public class Player
     {
         public int Id; public string Name = "?"; public bool IsBot;
@@ -132,7 +138,7 @@ namespace PineappleMadhouse
 
         public void Reset(Vector3 pos) { Pos = pos; Vel = Vector3.Zero; Grounded = false; AirJumps = 1; DashCd = 0; Boots = 0; Fuel = 0; flyArmed = false; Thrusting = false; }
 
-        public void GiveBoots() { Boots = Tuning.BootsTime; Fuel = Tuning.BootsFuel; }
+        public void GiveBoots(float seconds = Tuning.BootsTime) { Boots = Math.Max(Boots, seconds); Fuel = Tuning.BootsFuel; }
 
         public float HorizSpeed => (float)Math.Sqrt(Vel.X * Vel.X + Vel.Z * Vel.Z);
 
@@ -311,6 +317,10 @@ namespace PineappleMadhouse
         public bool Ended;
         public float Time;
         public readonly Random Rng;
+        /// <summary>Items dropped by players who died holding them.</summary>
+        public readonly List<Drop> Drops = new List<Drop>();
+        /// <summary>The most dropped items on the floor at once; the oldest goes first.</summary>
+        public const int MaxDrops = 24;
         /// <summary>Seconds until each of the level's pickups comes back. 0 means it is there to grab.</summary>
         public readonly float[] PickupTimer;
 
@@ -379,6 +389,12 @@ namespace PineappleMadhouse
             Time += dt;
             if (Ended) return;
             for (int i = 0; i < PickupTimer.Length; i++) if (PickupTimer[i] > 0) PickupTimer[i] = Math.Max(0, PickupTimer[i] - dt);
+            for (int i = Drops.Count - 1; i >= 0; i--)
+            {
+                if (Drops[i].Kind != Tuning.PickupBoots) continue;
+                Drops[i].TimeLeft -= dt;
+                if (Drops[i].TimeLeft <= 0) Drops.RemoveAt(i);
+            }
             for (int i = 0; i < Players.Count; i++)
             {
                 Player p = Players[i];
@@ -403,27 +419,67 @@ namespace PineappleMadhouse
             }
         }
 
-        /// <summary>Hands over any pickup the player is standing on.</summary>
+        static bool InReach(Vector3 feet, Vector3 at)
+        {
+            Vector3 d = feet - at;
+            return d.X * d.X + d.Z * d.Z <= Tuning.PickupReach * Tuning.PickupReach && d.Y >= -1.2f && d.Y <= 1.4f;
+        }
+
+        /// <summary>Hands over any pickup or dropped item the player is standing on.</summary>
         void TryPickup(Player p)
         {
             for (int i = 0; i < PickupTimer.Length; i++)
             {
-                if (PickupTimer[i] > 0) continue;
-                Vector3 d = p.Pos - Level.Pickups[i].Pos;
-                if (d.X * d.X + d.Z * d.Z > Tuning.PickupReach * Tuning.PickupReach || d.Y < -1.2f || d.Y > 1.4f) continue;
+                if (PickupTimer[i] > 0 || !InReach(p.Pos, Level.Pickups[i].Pos)) continue;
                 PickupTimer[i] = Tuning.PickupRespawn;
-                if (Level.Pickups[i].Kind == Tuning.PickupBoots)
-                {
-                    p.BootsLeft = Tuning.BootsTime; p.Boots = true;
-                    p.Mover?.GiveBoots();
-                }
-                else
-                {
-                    p.SmgAmmo = Tuning.SmgMag + Tuning.SmgSpare;
-                    if (p.IsBot) p.Brain.OnPickup();
-                }
-                Events.Add(new GameEvent { Type = EvType.Pickup, A = p.Id, B = i, Kind = (byte)Level.Pickups[i].Kind, P1 = Level.Pickups[i].Pos });
+                Grant(p, Level.Pickups[i].Kind, Level.Pickups[i].Pos, i, Tuning.SmgMag + Tuning.SmgSpare, Tuning.BootsTime);
             }
+            for (int i = Drops.Count - 1; i >= 0; i--)
+            {
+                Drop d = Drops[i];
+                if (!InReach(p.Pos, d.Pos)) continue;
+                Drops.RemoveAt(i);
+                Grant(p, d.Kind, d.Pos, -1, d.Ammo, d.TimeLeft);
+            }
+        }
+
+        /// <summary>
+        /// Gives a player what a pickup holds: SMG rounds (added to any they have, up to a full load) or rocket boots
+        /// (the longer of what they have left and what these have). The event carries the amounts in P2 (rounds, seconds).
+        /// </summary>
+        void Grant(Player p, int kind, Vector3 at, int spot, int ammo, float seconds)
+        {
+            if (kind == Tuning.PickupBoots)
+            {
+                p.BootsLeft = Math.Max(p.BootsLeft, seconds); p.Boots = true;
+                p.Mover?.GiveBoots(p.BootsLeft);
+            }
+            else
+            {
+                p.SmgAmmo = Math.Min(Tuning.SmgMag + Tuning.SmgSpare, p.SmgAmmo + ammo);
+                if (p.IsBot) p.Brain.OnPickup();
+            }
+            Events.Add(new GameEvent { Type = EvType.Pickup, A = p.Id, B = spot, Kind = (byte)kind, P1 = at, P2 = new Vector3(ammo, seconds, 0) });
+        }
+
+        /// <summary>
+        /// A dying player drops what they picked up where they fell: the SMG with the rounds it had left, the boots with
+        /// the seconds they had left. Boots on the floor keep counting down and vanish when they run out.
+        /// </summary>
+        void DropItems(Player v)
+        {
+            Vector3 side = Tuning.Right(v.Yaw) * 0.9f;
+            if (v.SmgAmmo > 0) AddDrop(Tuning.PickupSmg, v.Pos + (v.BootsLeft > 0 ? side : Vector3.Zero), v.SmgAmmo, 0);
+            if (v.BootsLeft > 0.1f) AddDrop(Tuning.PickupBoots, v.Pos - (v.SmgAmmo > 0 ? side : Vector3.Zero), 0, v.BootsLeft);
+        }
+
+        void AddDrop(int kind, Vector3 at, int ammo, float seconds)
+        {
+            // Settle it on whatever is below, so a mid-air death doesn't leave it floating.
+            float floor = Level.FloorBelow(at + new Vector3(0, 0.3f, 0));
+            if (!float.IsInfinity(floor)) at.Y = floor;
+            if (Drops.Count >= MaxDrops) Drops.RemoveAt(0);
+            Drops.Add(new Drop { Kind = kind, Pos = at, Ammo = ammo, TimeLeft = seconds });
         }
 
         public void HandleShot(Player shooter, Vector3 from, Vector3 to, int victimId, HitZone zone, Weapon weapon = Weapon.Rifle)
@@ -470,6 +526,7 @@ namespace PineappleMadhouse
             v.Health = Math.Max(0, v.Health - amount);
             Events.Add(new GameEvent { Type = EvType.Hurt, A = v.Id, B = attacker.Id, Kind = (byte)Math.Min(255, amount), P1 = v.Pos });
             if (v.Health > 0) return;
+            DropItems(v);
             v.Alive = false; v.SmgAmmo = 0; v.BootsLeft = 0; v.Boots = v.Thrust = false; v.Deaths++; v.RespawnTimer = Tuning.RespawnTime; attacker.Kills++;
             Events.Add(new GameEvent { Type = EvType.Kill, A = attacker.Id, B = v.Id, Kind = (byte)kind, P1 = v.Pos });
         }
@@ -481,6 +538,7 @@ namespace PineappleMadhouse
             Ended = false;
             foreach (var p in Players) { p.Kills = 0; p.Deaths = 0; p.Alive = false; }
             Array.Clear(PickupTimer, 0, PickupTimer.Length);
+            Drops.Clear();
             foreach (var p in Players) Spawn(p);
         }
     }
@@ -510,7 +568,7 @@ namespace PineappleMadhouse
 
         public void OnPickup() { burstLeft = 0; repick = 0; }
 
-        public void OnSpawn() { burstLeft = 0; loaded = true; reload = 0; aimTime = 0; repick = 0; reaction = R(SpotMin, SpotMax); careful = false; targetId = -1; jumpTimer = R(1, 4); }
+        public void OnSpawn() { hasGoal = false; goalCheck = 0; flyState = 0; detourT = 0; burstLeft = 0; loaded = true; reload = 0; aimTime = 0; repick = 0; reaction = R(SpotMin, SpotMax); careful = false; targetId = -1; jumpTimer = R(1, 4); }
 
         /// <summary>Sets up the wait before the next shot, sometimes taking extra time to line it up.</summary>
         void NextShot(float min, float max)
@@ -519,31 +577,201 @@ namespace PineappleMadhouse
             reaction = R(min, max) + (careful ? CarefulExtra : 0);
         }
 
+        // ------------------------------------------------------------ pickups
+
+        Vector3 goal; bool hasGoal; float goalCheck, detourT; int flyState;
+
+        /// <summary>
+        /// The nearest pickup or dropped item this bot wants, if any: an SMG when it is low on rounds, boots when it has none
+        /// or they are about to run out. Further away counts for less, and a high one counts as a bit further.
+        /// </summary>
+        bool PickGoal(Match m, Player me, out Vector3 where)
+        {
+            where = Vector3.Zero;
+            Vector3 pick = Vector3.Zero;
+            bool wantSmg = me.SmgAmmo < Tuning.SmgMag * 2, wantBoots = me.BootsLeft < 8;
+            if (!wantSmg && !wantBoots) return false;
+            float bestCost = 45f;
+            bool found = false;
+            void Consider(int kind, Vector3 at, float lasts)
+            {
+                if (kind == Tuning.PickupBoots ? !wantBoots : !wantSmg) return;
+                Vector3 d = at - me.Pos;
+                float cost = (float)Math.Sqrt(d.X * d.X + d.Z * d.Z) + Math.Max(0, d.Y) * 3;
+                if (cost / 7f > lasts) return; // dropped boots that will be gone before we get there
+                if (cost < bestCost) { bestCost = cost; pick = at; found = true; }
+            }
+            for (int i = 0; i < m.PickupTimer.Length; i++)
+                if (m.PickupTimer[i] <= 0) Consider(m.Level.Pickups[i].Kind, m.Level.Pickups[i].Pos, float.MaxValue);
+            foreach (var d in m.Drops) Consider(d.Kind, d.Pos, d.Kind == Tuning.PickupBoots ? d.TimeLeft : float.MaxValue);
+            where = pick;
+            return found;
+        }
+
+        /// <summary>
+        /// Where to walk next on the way to a spot. Straight there when it can see it; up or down the right ramp when it
+        /// is on another level (unless it can fly); otherwise to a nearby point that can see both here and there.
+        /// </summary>
+        public static Vector3 Waypoint(Level lvl, Vector3 from, Vector3 to, bool canFly)
+        {
+            float rise = to.Y - from.Y;
+            if (canFly && rise > 0.8f)
+            {
+                // Rocket boots: find somewhere near it with open sky, to go up from.
+                Vector3 launch = Vector3.Zero; float bestLaunch = float.MaxValue;
+                for (int ring = 0; ring <= 4; ring++)
+                    for (int k = 0; k < (ring == 0 ? 1 : 12); k++)
+                    {
+                        float a = k * MathHelper.TwoPi / 12;
+                        Vector3 c = new Vector3(to.X + (float)Math.Sin(a) * 2f * ring, from.Y, to.Z + (float)Math.Cos(a) * 2f * ring);
+                        if (Math.Abs(c.X) > lvl.Half - 0.6f || Math.Abs(c.Z) > lvl.Half - 0.6f) continue;
+                        if (!SkyAbove(lvl, c, rise + 1.5f) || !lvl.LineOfSight(new Vector3(c.X, to.Y + 1.5f, c.Z), to + new Vector3(0, 0.5f, 0))) continue;
+                        float cost = Vector3.Distance(from, c) + ring;
+                        if (cost < bestLaunch) { bestLaunch = cost; launch = c; }
+                    }
+                if (bestLaunch < float.MaxValue)
+                {
+                    Vector3 fl = launch - from; fl.Y = 0;
+                    return fl.Length() < 1.2f ? launch : Around(lvl, from, launch);
+                }
+            }
+            if (Math.Abs(rise) > 0.8f)
+            {
+                bool up = rise > 0;
+                float level = up ? to.Y : from.Y;
+                Ramp best = default; float bestCost = float.MaxValue; bool any = false;
+                foreach (var r in lvl.Ramps)
+                {
+                    if (Math.Abs(r.TopY - level) > 0.7f) continue;
+                    RampEnds(r, out Vector3 lo, out Vector3 hi, out _);
+                    float cost = up ? Vector3.Distance(hi, to) + Vector3.Distance(lo, from) * 0.5f : Vector3.Distance(hi, from) + Vector3.Distance(lo, to) * 0.5f;
+                    if (cost < bestCost) { bestCost = cost; best = r; any = true; }
+                }
+                if (any)
+                {
+                    RampEnds(best, out Vector3 lo, out Vector3 hi, out Vector3 u);
+                    // On the ramp means standing on its slope, not underneath the high end of it.
+                    bool onRamp = best.Contains(from.X, from.Z) && from.Y > best.HeightAt(from.X, from.Z) - 0.3f && from.Y > best.BaseY + 0.05f;
+                    Vector3 start = up ? lo - u * 1.2f : hi + u * 1.2f, finish = up ? hi + u * 1.8f : lo - u * 1.8f;
+                    Vector3 fs = start - from; fs.Y = 0;
+                    return onRamp || fs.Length() < 1.3f ? finish : Around(lvl, from, start);
+                }
+            }
+            return Around(lvl, from, to);
+        }
+
+        /// <summary>Nothing overhead for this many metres, so a flight straight up gets there.</summary>
+        public static bool SkyAbove(Level lvl, Vector3 feet, float height)
+        {
+            Vector3 head = feet + new Vector3(0, Tuning.Height, 0);
+            return !lvl.Raycast(head, Vector3.Up, height, out _);
+        }
+
+        static void RampEnds(Ramp r, out Vector3 lo, out Vector3 hi, out Vector3 u)
+        {
+            float cx = (r.MinX + r.MaxX) / 2, cz = (r.MinZ + r.MaxZ) / 2;
+            switch (r.Dir)
+            {
+                case 0: lo = new Vector3(r.MinX, r.BaseY, cz); hi = new Vector3(r.MaxX, r.TopY, cz); u = Vector3.UnitX; break;
+                case 1: lo = new Vector3(cx, r.BaseY, r.MinZ); hi = new Vector3(cx, r.TopY, r.MaxZ); u = Vector3.UnitZ; break;
+                case 2: lo = new Vector3(r.MaxX, r.BaseY, cz); hi = new Vector3(r.MinX, r.TopY, cz); u = -Vector3.UnitX; break;
+                default: lo = new Vector3(cx, r.BaseY, r.MaxZ); hi = new Vector3(cx, r.TopY, r.MinZ); u = -Vector3.UnitZ; break;
+            }
+        }
+
+        /// <summary>The spot itself if the way is clear at knee height, or else a point 3 to 6 m off that can see both ends.</summary>
+        static Vector3 Around(Level lvl, Vector3 from, Vector3 to)
+        {
+            Vector3 knee = new Vector3(0, 0.6f, 0);
+            if (lvl.LineOfSight(from + knee, to + knee)) return to;
+            Vector3 best = to; float bestCost = float.MaxValue;
+            for (int ring = 1; ring <= 2; ring++)
+                for (int k = 0; k < 12; k++)
+                {
+                    float a = k * MathHelper.TwoPi / 12;
+                    Vector3 c = from + new Vector3((float)Math.Sin(a), 0, (float)Math.Cos(a)) * (3f * ring);
+                    if (Math.Abs(c.X) > lvl.Half - 0.6f || Math.Abs(c.Z) > lvl.Half - 0.6f) continue;
+                    if (!lvl.LineOfSight(from + knee, c + knee) || !lvl.LineOfSight(c + knee, to + knee)) continue;
+                    float cost = Vector3.Distance(from, c) + Vector3.Distance(c, to);
+                    if (cost < bestCost) { bestCost = cost; best = c; }
+                }
+            return best;
+        }
+
+        /// <summary>
+        /// Rocket boots, used on purpose: fly up to a pickup that is overhead, boost toward a far pickup or to close in for a
+        /// bonk, and otherwise the odd burst of boost and hop that turns into a short flight.
+        /// </summary>
+        void UseBoots(Level lvl, Player me, Player target, float targetDist, ref MoveInput inp, float dt)
+        {
+            Mover mv = me.Mover;
+            Vector3 toGoal = goal - me.Pos; float flatGoal = new Vector2(toGoal.X, toGoal.Z).Length();
+            Vector3 toWay = wander - me.Pos; toWay.Y = 0;
+            // Take off from the launch spot (or anywhere close with open sky above).
+            bool flyUp = hasGoal && toGoal.Y > 0.8f && flatGoal < 10f && toWay.Length() < 1.5f && mv.Fuel > 0.8f && SkyAbove(lvl, me.Pos, toGoal.Y + 1.5f);
+            if (flyUp && flyState == 0 && mv.Grounded) { flyState = 1; airT = 0; inp.Jump = true; inp.JumpPressed = true; }
+            if (flyState == 1)
+            {
+                airT += dt; inp.Jump = true;
+                if (airT > 0.2f) { flyState = 2; inp.JumpPressed = true; }
+            }
+            else if (flyState == 2)
+            {
+                if (hasGoal && me.Pos.Y < goal.Y + 1.2f && mv.Fuel > 0) inp.Jump = true; else flyState = 0;
+            }
+            if (mv.Grounded && flyState == 2) flyState = 0;
+
+            boostCd -= dt;
+            bool chase = target != null && targetDist > 3f && targetDist < 12f && me.Weapon == Weapon.Shillelagh;
+            if ((hasGoal && flatGoal > 8f && mv.Fuel > 1f) || (chase && mv.Fuel > 0.5f)) inp.DashHeld = true;
+            else if (!hasGoal)
+            {
+                if (boostCd <= 0) { boostLeft = R(0.3f, 0.8f); boostCd = R(2f, 5f); }
+                if (boostLeft > 0) { boostLeft -= dt; inp.DashHeld = true; }
+                if (flyState == 0)
+                {
+                    if (mv.Grounded) { airT = 0; flyHold = 0; }
+                    else
+                    {
+                        float before = airT; airT += dt;
+                        if (before < 0.3f && airT >= 0.3f && rng.NextDouble() < 0.4) { flyHold = R(0.3f, 0.9f); inp.JumpPressed = true; }
+                        if (flyHold > 0) { flyHold -= dt; inp.Jump = true; }
+                    }
+                }
+            }
+        }
+
         public MoveInput Think(Match m, Player me, float dt)
         {
             var inp = new MoveInput { SpeedMul = 0.85f };
             repick -= dt; strafeTimer -= dt; jumpTimer -= dt; swingCd -= dt;
             if (!loaded) { reload -= dt; if (reload <= 0) loaded = true; }
 
+            // Pickups come first: look for one worth having every so often, and work out the way there.
+            goalCheck -= dt; detourT -= dt;
+            if (goalCheck <= 0)
+            {
+                goalCheck = 0.25f;
+                hasGoal = PickGoal(m, me, out goal);
+                if (hasGoal && detourT <= 0) wander = Waypoint(m.Level, me.Pos, goal, me.Mover != null && me.Mover.Boots > 0);
+            }
             Vector3 flat = me.Pos - wander; flat.Y = 0;
-            if (repick <= 0 || flat.Length() < 1.5f)
+            if (!hasGoal && (repick <= 0 || flat.Length() < 1.5f))
             {
                 float span = m.Level.Half - 3;
                 wander = new Vector3(R(-span, span), 0, R(-span, span)); repick = R(2f, 5f);
-                // Now and then, wander over to a pickup that is up for grabs.
-                if (m.PickupTimer.Length > 0 && rng.NextDouble() < 0.3)
-                {
-                    int i = rng.Next(m.PickupTimer.Length);
-                    bool want = m.Level.Pickups[i].Kind == Tuning.PickupBoots ? !me.Boots : me.SmgAmmo <= 0;
-                    if (want && m.PickupTimer[i] <= 0) { wander = m.Level.Pickups[i].Pos; repick = R(4f, 8f); }
-                }
             }
             if (strafeTimer <= 0) { strafe = rng.Next(3) - 1; strafeTimer = R(0.4f, 1.4f); }
 
             // Stuck against something? Pick somewhere else and hop.
             if (Vector3.Distance(me.Pos, lastPos) < 1.5f * dt) stuck += dt; else stuck = 0;
             lastPos = me.Pos;
-            if (stuck > 0.6f) { repick = 0; stuck = 0; inp.Jump = true; }
+            if (stuck > 0.6f)
+            {
+                repick = 0; stuck = 0; inp.Jump = true; inp.JumpPressed = true;
+                // Heading for a pickup: step around whatever is in the way for a moment.
+                if (hasGoal) { Vector3 side = Tuning.Right(Tuning.YawTo(goal - me.Pos)) * (rng.Next(2) * 2 - 1) * 4; wander = me.Pos + side; detourT = 1f; }
+            }
 
             // Nearest visible enemy.
             Player target = null; float best = 70f;
@@ -632,23 +860,12 @@ namespace PineappleMadhouse
             {
                 moveDir.Normalize();
                 inp.Fwd = Vector3.Dot(moveDir, Tuning.Forward(me.Yaw));
-                inp.Right = Vector3.Dot(moveDir, Tuning.Right(me.Yaw)) + strafe * 0.7f;
+                // Strafing only in a fight; on the way to a pickup it would push them off ramps.
+                inp.Right = Vector3.Dot(moveDir, Tuning.Right(me.Yaw)) + (target != null ? strafe * 0.7f : 0);
             }
             if (jumpTimer <= 0) { inp.Jump = true; inp.JumpPressed = true; jumpTimer = R(1.2f, 5f); }
-            if (me.Mover != null && me.Mover.Boots > 0)
-            {
-                // With rocket boots: the odd burst of boost, and now and then a hop that turns into a short flight.
-                boostCd -= dt;
-                if (boostCd <= 0) { boostLeft = R(0.3f, 0.8f); boostCd = R(2f, 5f); }
-                if (boostLeft > 0) { boostLeft -= dt; inp.DashHeld = true; }
-                if (me.Mover.Grounded) { airT = 0; flyHold = 0; }
-                else
-                {
-                    float before = airT; airT += dt;
-                    if (before < 0.3f && airT >= 0.3f && rng.NextDouble() < 0.5) { flyHold = R(0.3f, 0.9f); inp.JumpPressed = true; }
-                    if (flyHold > 0) { flyHold -= dt; inp.Jump = true; }
-                }
-            }
+            if (me.Mover != null && me.Mover.Boots > 0) UseBoots(m.Level, me, target, best, ref inp, dt);
+            else flyState = 0;
             inp.Yaw = me.Yaw;
             return inp;
         }
