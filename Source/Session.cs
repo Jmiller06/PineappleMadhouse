@@ -136,10 +136,11 @@ namespace PineappleMadhouse
             {
                 case Msg.State:
                 {
-                    byte seq = r.GetByte(); Vector3 pos = r.GetV3(); float yaw = r.GetFloat(), pitch = r.GetFloat(); byte wpn = r.GetByte();
+                    byte seq = r.GetByte(); Vector3 pos = r.GetV3(); float yaw = r.GetFloat(), pitch = r.GetFloat(); byte wpn = r.GetByte(); byte bits = r.GetByte();
                     if (seq != p.SpawnSeq || !p.Alive || !NetX.Finite(pos) || !float.IsFinite(yaw) || !float.IsFinite(pitch)) break;
                     p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch;
                     p.Weapon = wpn == 1 ? Weapon.Shillelagh : wpn == 2 && p.SmgAmmo > 0 ? Weapon.Smg : Weapon.Rifle;
+                    p.Thrust = (bits & 1) != 0 && p.Boots;
                     break;
                 }
                 case Msg.Fire:
@@ -177,7 +178,7 @@ namespace PineappleMadhouse
                 w.Reset(); w.Put((byte)Msg.Snapshot); w.Put(Match.Ended); w.Put((byte)Match.Players.Count);
                 foreach (var p in Match.Players)
                 {
-                    w.Put((byte)p.Id); w.Put((byte)((p.Alive ? 1 : 0) | (p.IsBot ? 2 : 0) | ((int)p.Weapon << 2)));
+                    w.Put((byte)p.Id); w.Put((byte)((p.Alive ? 1 : 0) | (p.IsBot ? 2 : 0) | ((int)p.Weapon << 2) | (p.Boots ? 16 : 0) | (p.Thrust ? 32 : 0)));
                     w.Put((byte)p.Health); w.Put((short)p.Kills); w.Put((short)p.Deaths); w.Put(p.SpawnSeq);
                     w.Put(p.Pos); w.Put(p.Yaw); w.Put(p.Pitch); w.Put(p.Name, 16);
                 }
@@ -307,6 +308,7 @@ namespace PineappleMadhouse
                         {
                             if (seq != p.SpawnSeq) p.RenderPos = pos;
                             p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = (Weapon)Math.Min(2, (flags >> 2) & 3);
+                            p.Boots = (flags & 16) != 0; p.Thrust = (flags & 32) != 0;
                         }
                         p.SpawnSeq = seq;
                     }
@@ -332,7 +334,7 @@ namespace PineappleMadhouse
             if (server != null && me != null && sendTimer <= 0)
             {
                 sendTimer = 1f / 30f;
-                w.Reset(); w.Put((byte)Msg.State); w.Put(me.SpawnSeq); w.Put(me.Pos); w.Put(me.Yaw); w.Put(me.Pitch); w.Put((byte)me.Weapon);
+                w.Reset(); w.Put((byte)Msg.State); w.Put(me.SpawnSeq); w.Put(me.Pos); w.Put(me.Yaw); w.Put(me.Pitch); w.Put((byte)me.Weapon); w.Put((byte)(me.Thrust ? 1 : 0));
                 server.Send(w, DeliveryMethod.Sequenced);
             }
         }

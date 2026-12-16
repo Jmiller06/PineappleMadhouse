@@ -95,11 +95,19 @@ namespace PineappleMadhouse
                     }
                 }
             }
+            float top = WallH + 500;
+            barriers.Add(new Box(-H - 1, WallH, -H - 1, -H, top, H + 1, Tiles.Wall));
+            barriers.Add(new Box(H, WallH, -H - 1, H + 1, top, H + 1, Tiles.Wall));
+            barriers.Add(new Box(-H, WallH, -H - 1, H, top, -H, Tiles.Wall));
+            barriers.Add(new Box(-H, WallH, H, H, top, H + 1, Tiles.Wall));
             // A match needs somewhere to put people.
             if (Spawns.Count == 0) { Spawns.Add(new SpawnPoint { Pos = new Vector3(0, FloorBelow(new Vector3(0, 100, 0)), 0) }); SpawnSource.Add(-1); }
         }
 
         void AddBox(Box b, int source) { Boxes.Add(b); BoxSource.Add(source); }
+
+        /// <summary>Invisible walls standing on top of the outer walls, so nobody flies out of the arena.</summary>
+        readonly List<Box> barriers = new List<Box>();
 
         public bool Collide(Vector3 feet, out Box hit)
         {
@@ -110,6 +118,12 @@ namespace PineappleMadhouse
             for (int i = 0; i < Boxes.Count; i++)
             {
                 Box b = Boxes[i];
+                if (x1 > b.Min.X + e && x0 < b.Max.X - e && z1 > b.Min.Z + e && z0 < b.Max.Z - e && y1 > b.Min.Y + e && y0 < b.Max.Y - e)
+                { hit = b; return true; }
+            }
+            for (int i = 0; i < barriers.Count; i++)
+            {
+                Box b = barriers[i];
                 if (x1 > b.Min.X + e && x0 < b.Max.X - e && z1 > b.Min.Z + e && z0 < b.Max.Z - e && y1 > b.Min.Y + e && y0 < b.Max.Y - e)
                 { hit = b; return true; }
             }

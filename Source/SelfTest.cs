@@ -54,7 +54,9 @@ namespace PineappleMadhouse
             ml = new Level(one);
             Check(ml.Ramps.Count == 2 && ml.Ramps[1].MinX == -8 && ml.Ramps[1].MinZ == -6 && ml.Ramps[1].Dir == 2, "two-way rotation puts the copy diagonally opposite");
             Check(ml.Spawns.Count == 1, "a map with no spawns still gets one so a match can start");
-            Check(lvl.Pickups.Count == 1 && lvl.Pickups[0].Pos == Vector3.Zero && back.Pieces.Exists(p => p.Type == PieceType.Pickup), "the built-in map has one SMG pickup in the middle, and it saves and loads");
+            Check(lvl.Pickups.Count == 2 && lvl.Pickups[0].Pos == Vector3.Zero && lvl.Pickups[0].Kind == Tuning.PickupSmg
+                && lvl.Pickups[1].Pos == new Vector3(0, 3, 0) && lvl.Pickups[1].Kind == Tuning.PickupBoots
+                && back.Pieces.FindAll(p => p.Type == PieceType.Pickup).Count == 2, "the built-in map has an SMG under the platform and rocket boots on top, and they save and load");
             Check(MapData.FromJson("{\"pieces\":[{\"type\":\"pickup\",\"kind\":\"smg\",\"pos\":[3,0,3]},{\"type\":\"pickup\",\"kind\":\"railgun\",\"pos\":[0,0,0]}]}").Pieces.Count == 1,
                 "a pickup this version does not know is skipped");
             Check(MapData.FromJson("{\"pieces\":[{\"type\":\"wat\"},{\"type\":\"box\",\"min\":[0,0,0],\"max\":[1,1,1],\"tile\":\"nope\"},7]}").Pieces.Count == 1, "unknown pieces in a map file are skipped, not fatal");
@@ -129,27 +131,65 @@ namespace PineappleMadhouse
                 Check(!a.Alive && a.SmgAmmo == 0, "dying drops the SMG");
             }
 
+            Console.WriteLine("Rocket boots");
+            {
+                var bm = new Mover(); bm.Reset(new Vector3(-20, 0, 0)); bm.GiveBoots();
+                float boostTime = 0, minSpeed = 99;
+                for (int i = 0; i < 6 * 120; i++)
+                {
+                    bm.Step(lvl, new MoveInput { Fwd = 1, Yaw = -MathHelper.PiOver2, DashHeld = true }, 1f / 120f);
+                    if (bm.Thrusting) { boostTime += 1f / 120f; minSpeed = Math.Min(minSpeed, bm.HorizSpeed); }
+                    if (bm.Pos.X > 15) bm.Pos.X = -20; // keep running down the middle tunnel
+                }
+                Check(Math.Abs(boostTime - Tuning.BootsFuel) < 0.05f && minSpeed >= Tuning.BoostSpeed - 0.01f, $"holding shift boosts at {Tuning.BoostSpeed} m/s for the {Tuning.BootsFuel} s of fuel ({boostTime:0.00} s, slowest {minSpeed:0.0} m/s)");
+                for (int i = 0; i < 3 * 120; i++) bm.Step(lvl, new MoveInput { Yaw = 0 }, 1f / 120f);
+                Check(bm.Fuel >= Tuning.BootsFuel - 0.01f, "the fuel tops back up on the ground");
+
+                bm.Reset(new Vector3(-12, 0, 0)); bm.GiveBoots();
+                float peakY = 0;
+                for (int i = 0; i < 5 * 120; i++)
+                {
+                    bool press = i == 0 || i == 30; // jump, then press again in mid air and hold
+                    bm.Step(lvl, new MoveInput { Yaw = 0, Jump = true, JumpPressed = press }, 1f / 120f);
+                    peakY = Math.Max(peakY, bm.Pos.Y);
+                }
+                Check(peakY > 20, $"double jump and hold space flies you up (peak {peakY:0.0} m; a plain double jump peaks near 3 m)");
+                bool stayed = Math.Abs(bm.Pos.X) < 24 && Math.Abs(bm.Pos.Z) < 24;
+                bm.Reset(new Vector3(-22, 0, 0)); bm.GiveBoots();
+                for (int i = 0; i < 6 * 120; i++) bm.Step(lvl, new MoveInput { Yaw = MathHelper.PiOver2, Fwd = 1, Jump = true, JumpPressed = i == 0 || i == 30, DashHeld = i > 200 }, 1f / 120f);
+                Check(stayed && Math.Abs(bm.Pos.X) < 24 && Math.Abs(bm.Pos.Z) < 24, $"flying over the outer wall is stopped by an invisible barrier (ended at {bm.Pos})");
+                bm.Reset(Vector3.Zero); bm.GiveBoots();
+                for (int i = 0; i < 31 * 10; i++) bm.Step(lvl, new MoveInput(), 0.1f);
+                Check(bm.Boots == 0, $"the boots wear off after {Tuning.BootsTime} s");
+
+                var pm = Duel(out Player a, out Player v);
+                a.Pos = new Vector3(0.3f, 3, 0.3f); pm.Tick(0.01f);
+                Check(a.Boots && a.BootsLeft > Tuning.BootsTime - 0.1f && a.SmgAmmo == 0 && (pm.PickupsUp & 2) == 0, "grabbing the boots on the platform puts them on (and not the SMG below)");
+                a.Pos = new Vector3(0, 0, 12); pm.Tick(Tuning.BootsTime); Check(!a.Boots, "the host takes them off again after 30 s");
+            }
+
             Console.WriteLine("Bots");
             var match = new Match(lvl, 1234);
             for (int i = 0; i < 9; i++) match.AddBot();
             Check(match.Players.Count == 8, "bots stop at 8 players");
-            bool sane = true; int shots = 0, swings = 0, heads = 0, rifleKills = 0, smgShots = 0, grabs = 0;
+            bool sane = true; int shots = 0, swings = 0, heads = 0, rifleKills = 0, smgShots = 0, grabs = 0, bootsGrabs = 0;
             for (int i = 0; i < 60 * 240; i++)
             {
                 match.Tick(1f / 60f);
                 foreach (var e in match.Events) { if (e.Type == EvType.Shot && e.Kind == (byte)Weapon.Smg) smgShots++; else if (e.Type == EvType.Shot) shots++; if (e.Type == EvType.Swing) swings++;
-                    if (e.Type == EvType.Pickup) grabs++;
+                    if (e.Type == EvType.Pickup) { if (e.Kind == Tuning.PickupBoots) bootsGrabs++; else grabs++; }
                     if (e.Type == EvType.Kill && e.Kind == (byte)KillKind.Headshot) { heads++; rifleKills++; }
                     if (e.Type == EvType.Kill && e.Kind == (byte)KillKind.Rifle) rifleKills++; }
                 match.Events.Clear();
                 foreach (var p in match.Players)
-                    if (!NetX.Finite(p.Pos) || Math.Abs(p.Pos.X) > 24 || Math.Abs(p.Pos.Z) > 24 || p.Pos.Y < -0.01f || p.Pos.Y > 12) sane = false;
+                    if (!NetX.Finite(p.Pos) || Math.Abs(p.Pos.X) > 24 || Math.Abs(p.Pos.Z) > 24 || p.Pos.Y < -0.01f || p.Pos.Y > 80) sane = false;
             }
             int kills = 0; foreach (var p in match.Players) kills += p.Kills;
             Check(sane, "bots stay inside the arena for 4 minutes");
             Check(shots > 20 && swings > 0 && kills > 3, $"bots fight each other ({shots} shots, {swings} swings, {kills} kills)");
             float headShare = shots == 0 ? 0 : heads / (float)shots;
             Check(grabs > 0 && smgShots > 0, $"bots pick up the SMG and use it ({grabs} pickups, {smgShots} SMG shots)");
+            Check(bootsGrabs > 0, $"bots pick up rocket boots ({bootsGrabs} times)");
             Check(headShare < 0.1f, $"bots rarely headshot ({heads} headshots from {shots} shots, {headShare:P0}; 0.2.0 bots: 18%)");
             match.EndGame(); int before = shots; match.Tick(1); Check(match.Ended, "end game stops the match");
             match.Restart(); kills = 0; foreach (var p in match.Players) kills += p.Kills;

@@ -36,8 +36,12 @@ namespace PineappleMadhouse
         public const int SmgHead = 30, SmgChest = 18, SmgLimb = 12;
         /// <summary>Spread in radians: where the first shot lands, and the most it grows to while you hold the trigger.</summary>
         public const float SmgSpread = 0.03f, SmgBloom = 0.022f, SmgMaxSpread = 0.11f;
+        // Rocket boots, from a pickup: they last 30 s, and hold 3 s of fuel for boosting along the ground or flying up.
+        public const float BootsTime = 30f, BootsFuel = 3f, BootsRefill = 1f;
+        public const float BoostSpeed = 20f, FlyClimb = 9f, FlyAccel = 30f;
         // Pickups
         public const float PickupRespawn = 20f, PickupReach = 1.2f;
+        public const int PickupSmg = 0, PickupBoots = 1;
 
         public static int SmgDamage(HitZone z) => z == HitZone.Head ? SmgHead : z == HitZone.Chest ? SmgChest : z == HitZone.Limb ? SmgLimb : 0;
 
@@ -60,8 +64,12 @@ namespace PineappleMadhouse
         public int Kills, Deaths; public byte SpawnSeq;
         /// <summary>Host only: rounds left in a picked-up SMG, magazine and spares together. 0 means no SMG.</summary>
         public int SmgAmmo;
+        /// <summary>Host only: seconds of rocket boots left.</summary>
+        public float BootsLeft;
+        /// <summary>Wearing rocket boots, and firing them right now. Sent to everyone so the boots and flames show.</summary>
+        public bool Boots, Thrust;
         // Presentation only
-        public Vector3 RenderPos; public float RenderYaw, WalkPhase, SwingAnim; public bool Seen;
+        public Vector3 RenderPos; public float RenderYaw, WalkPhase, SwingAnim, ThrustSnd; public bool Seen;
         // Host only
         public float RespawnTimer, LastShot = -10, LastSwing = -10, LastSmgShot = -10;
         public Mover Mover; public BotBrain Brain; public object Peer;
@@ -104,6 +112,8 @@ namespace PineappleMadhouse
     {
         public float Right, Fwd, Yaw, SpeedMul;
         public bool Jump, JumpPressed, Dash;
+        /// <summary>Shift held down: with rocket boots on, keeps boosting.</summary>
+        public bool DashHeld;
     }
 
     /// <summary>Quake-flavoured movement: air strafing, bunny hopping, a double jump and a dash.</summary>
@@ -114,8 +124,15 @@ namespace PineappleMadhouse
         public int AirJumps = 1;
         public float DashCd;
         public bool JustJumped, JustDashed, JustPadded, JustLanded;
+        /// <summary>Rocket boots: seconds left, and seconds of fuel left in them.</summary>
+        public float Boots, Fuel;
+        /// <summary>The boots fired this step (boosting or flying), so flames should show.</summary>
+        public bool Thrusting;
+        bool flyArmed;
 
-        public void Reset(Vector3 pos) { Pos = pos; Vel = Vector3.Zero; Grounded = false; AirJumps = 1; DashCd = 0; }
+        public void Reset(Vector3 pos) { Pos = pos; Vel = Vector3.Zero; Grounded = false; AirJumps = 1; DashCd = 0; Boots = 0; Fuel = 0; flyArmed = false; Thrusting = false; }
+
+        public void GiveBoots() { Boots = Tuning.BootsTime; Fuel = Tuning.BootsFuel; }
 
         public float HorizSpeed => (float)Math.Sqrt(Vel.X * Vel.X + Vel.Z * Vel.Z);
 
@@ -128,9 +145,13 @@ namespace PineappleMadhouse
 
         public void Step(Level lvl, MoveInput inp, float dt)
         {
-            JustJumped = JustDashed = JustPadded = JustLanded = false;
+            JustJumped = JustDashed = JustPadded = JustLanded = Thrusting = false;
             if (dt <= 0) return;
             DashCd = Math.Max(0, DashCd - dt);
+            bool boots = Boots > 0;
+            if (boots) Boots = Math.Max(0, Boots - dt);
+            // Holding shift with rocket boots on keeps a dash going for as long as the fuel lasts.
+            bool boosting = boots && inp.DashHeld && Fuel > 0;
             float mul = inp.SpeedMul <= 0 ? 1 : inp.SpeedMul;
             Vector3 wish = Tuning.Forward(inp.Yaw) * inp.Fwd + Tuning.Right(inp.Yaw) * inp.Right;
             bool hasWish = wish.LengthSquared() > 1e-4f;
@@ -147,7 +168,7 @@ namespace PineappleMadhouse
                     Vel.Y = Tuning.JumpVel; Grounded = false; JustJumped = true;
                     if (hasWish) Accelerate(ref Vel, wish, wishSpeed, Tuning.AirCap, Tuning.AirAccel, dt);
                 }
-                else
+                else if (!boosting)
                 {
                     float sp = HorizSpeed;
                     if (sp > 0)
@@ -169,6 +190,15 @@ namespace PineappleMadhouse
                 }
                 if (hasWish) Accelerate(ref Vel, wish, wishSpeed, Tuning.AirCap, Tuning.AirAccel, dt);
                 Vel.Y -= Tuning.Gravity * dt;
+                // Rocket boots: press jump in mid air (the double jump), keep holding it, and you fly upward on the fuel.
+                if (boots && inp.JumpPressed) flyArmed = true;
+                if (!inp.Jump) flyArmed = false;
+                if (boots && flyArmed && Fuel > 0 && Vel.Y < Tuning.FlyClimb)
+                {
+                    Vel.Y = Math.Min(Tuning.FlyClimb, Vel.Y + (Tuning.Gravity + Tuning.FlyAccel) * dt);
+                    Fuel = Math.Max(0, Fuel - dt); Thrusting = true;
+                }
+                else if (boots && flyArmed && Fuel > 0) { Fuel = Math.Max(0, Fuel - dt); Thrusting = true; }
             }
 
             if (inp.Dash && DashCd <= 0)
@@ -178,6 +208,13 @@ namespace PineappleMadhouse
                 Vel.X = dir.X * sp; Vel.Z = dir.Z * sp;
                 if (Vel.Y < 2.5f) Vel.Y = 2.5f;
                 Grounded = false; DashCd = Tuning.DashCooldown; JustDashed = true;
+            }
+            if (boosting)
+            {
+                Vector3 dir = hasWish ? wish : Tuning.Forward(inp.Yaw);
+                float sp = Math.Max(HorizSpeed, Tuning.BoostSpeed);
+                Vel.X = dir.X * sp; Vel.Z = dir.Z * sp;
+                Fuel = Math.Max(0, Fuel - dt); Thrusting = true;
             }
 
             float hs = HorizSpeed;
@@ -196,7 +233,9 @@ namespace PineappleMadhouse
             if (Grounded)
             {
                 if (!wasGrounded) JustLanded = true;
-                AirJumps = 1;
+                AirJumps = 1; flyArmed = false;
+                // The boots top their fuel back up while you're on the ground and off the boost.
+                if (boots && !inp.DashHeld) Fuel = Math.Min(Tuning.BootsFuel, Fuel + Tuning.BootsRefill * dt);
                 for (int i = 0; i < lvl.Pads.Count; i++)
                 {
                     Pad p = lvl.Pads[i];
@@ -330,7 +369,7 @@ namespace PineappleMadhouse
                 if (score > bestScore) { bestScore = score; best = s; }
             }
             p.Pos = best.Pos; p.Yaw = best.Yaw; p.Pitch = 0; p.Health = 100; p.Alive = true; p.SpawnSeq++;
-            p.Weapon = Weapon.Rifle; p.SmgAmmo = 0;
+            p.Weapon = Weapon.Rifle; p.SmgAmmo = 0; p.BootsLeft = 0; p.Boots = p.Thrust = false;
             p.Mover?.Reset(p.Pos);
             p.Brain?.OnSpawn();
         }
@@ -350,11 +389,15 @@ namespace PineappleMadhouse
                     continue;
                 }
                 if (p.Pos.Y < -15) { Spawn(p); continue; }
+                p.BootsLeft = Math.Max(0, p.BootsLeft - dt);
+                p.Boots = p.BootsLeft > 0;
+                if (!p.Boots) p.Thrust = false;
                 if (p.IsBot)
                 {
                     MoveInput inp = p.Brain.Think(this, p, dt);
                     p.Mover.Step(Level, inp, dt);
                     p.Pos = p.Mover.Pos;
+                    p.Thrust = p.Mover.Thrusting;
                 }
                 TryPickup(p);
             }
@@ -369,8 +412,16 @@ namespace PineappleMadhouse
                 Vector3 d = p.Pos - Level.Pickups[i].Pos;
                 if (d.X * d.X + d.Z * d.Z > Tuning.PickupReach * Tuning.PickupReach || d.Y < -1.2f || d.Y > 1.4f) continue;
                 PickupTimer[i] = Tuning.PickupRespawn;
-                p.SmgAmmo = Tuning.SmgMag + Tuning.SmgSpare;
-                if (p.IsBot) p.Brain.OnPickup();
+                if (Level.Pickups[i].Kind == Tuning.PickupBoots)
+                {
+                    p.BootsLeft = Tuning.BootsTime; p.Boots = true;
+                    p.Mover?.GiveBoots();
+                }
+                else
+                {
+                    p.SmgAmmo = Tuning.SmgMag + Tuning.SmgSpare;
+                    if (p.IsBot) p.Brain.OnPickup();
+                }
                 Events.Add(new GameEvent { Type = EvType.Pickup, A = p.Id, B = i, Kind = (byte)Level.Pickups[i].Kind, P1 = Level.Pickups[i].Pos });
             }
         }
@@ -419,7 +470,7 @@ namespace PineappleMadhouse
             v.Health = Math.Max(0, v.Health - amount);
             Events.Add(new GameEvent { Type = EvType.Hurt, A = v.Id, B = attacker.Id, Kind = (byte)Math.Min(255, amount), P1 = v.Pos });
             if (v.Health > 0) return;
-            v.Alive = false; v.SmgAmmo = 0; v.Deaths++; v.RespawnTimer = Tuning.RespawnTime; attacker.Kills++;
+            v.Alive = false; v.SmgAmmo = 0; v.BootsLeft = 0; v.Boots = v.Thrust = false; v.Deaths++; v.RespawnTimer = Tuning.RespawnTime; attacker.Kills++;
             Events.Add(new GameEvent { Type = EvType.Kill, A = attacker.Id, B = v.Id, Kind = (byte)kind, P1 = v.Pos });
         }
 
@@ -439,6 +490,7 @@ namespace PineappleMadhouse
     {
         readonly Random rng;
         Vector3 wander; float repick, strafe, strafeTimer, jumpTimer, aimTime, reaction, reload, swingCd, stuck, burstCd;
+        float boostCd, boostLeft, airT, flyHold;
         int burstLeft;
         bool loaded = true, careful;
         Vector3 lastPos, targetLast;
@@ -479,10 +531,11 @@ namespace PineappleMadhouse
                 float span = m.Level.Half - 3;
                 wander = new Vector3(R(-span, span), 0, R(-span, span)); repick = R(2f, 5f);
                 // Now and then, wander over to a pickup that is up for grabs.
-                if (me.SmgAmmo <= 0 && m.PickupTimer.Length > 0 && rng.NextDouble() < 0.3)
+                if (m.PickupTimer.Length > 0 && rng.NextDouble() < 0.3)
                 {
                     int i = rng.Next(m.PickupTimer.Length);
-                    if (m.PickupTimer[i] <= 0) { wander = m.Level.Pickups[i].Pos; repick = R(4f, 8f); }
+                    bool want = m.Level.Pickups[i].Kind == Tuning.PickupBoots ? !me.Boots : me.SmgAmmo <= 0;
+                    if (want && m.PickupTimer[i] <= 0) { wander = m.Level.Pickups[i].Pos; repick = R(4f, 8f); }
                 }
             }
             if (strafeTimer <= 0) { strafe = rng.Next(3) - 1; strafeTimer = R(0.4f, 1.4f); }
@@ -582,6 +635,20 @@ namespace PineappleMadhouse
                 inp.Right = Vector3.Dot(moveDir, Tuning.Right(me.Yaw)) + strafe * 0.7f;
             }
             if (jumpTimer <= 0) { inp.Jump = true; inp.JumpPressed = true; jumpTimer = R(1.2f, 5f); }
+            if (me.Mover != null && me.Mover.Boots > 0)
+            {
+                // With rocket boots: the odd burst of boost, and now and then a hop that turns into a short flight.
+                boostCd -= dt;
+                if (boostCd <= 0) { boostLeft = R(0.3f, 0.8f); boostCd = R(2f, 5f); }
+                if (boostLeft > 0) { boostLeft -= dt; inp.DashHeld = true; }
+                if (me.Mover.Grounded) { airT = 0; flyHold = 0; }
+                else
+                {
+                    float before = airT; airT += dt;
+                    if (before < 0.3f && airT >= 0.3f && rng.NextDouble() < 0.5) { flyHold = R(0.3f, 0.9f); inp.JumpPressed = true; }
+                    if (flyHold > 0) { flyHold -= dt; inp.Jump = true; }
+                }
+            }
             inp.Yaw = me.Yaw;
             return inp;
         }

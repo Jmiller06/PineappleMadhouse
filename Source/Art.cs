@@ -308,7 +308,7 @@ namespace PineappleMadhouse
     /// <summary>Synthesised sound effects. Silently does nothing if there is no audio device.</summary>
     public class Sfx
     {
-        public SoundEffect Shot, Reload, Bonk, Swing, Hit, Kill, Hurt, Jump, Pad, Dash, Death, Click, SmgShot, SmgReload, Pickup;
+        public SoundEffect Shot, Reload, Bonk, Swing, Hit, Kill, Hurt, Jump, Pad, Dash, Death, Click, SmgShot, SmgReload, Pickup, Rocket;
         bool ok;
         /// <summary>The volume sliders. Every sound is scaled by Master and by the slider for its kind.</summary>
         public Settings Settings = new Settings();
@@ -338,9 +338,12 @@ namespace PineappleMadhouse
                 SmgReload = Make(1.0f, t => { float a = t < 0.06f ? 1 : t > 0.55f && t < 0.6f ? 1 : t > 0.82f && t < 0.87f ? 1.4f : 0; return (noise() * 0.45f + (float)Math.Sin(t * 3800) * 0.3f) * a; });
                 // A happy little arpeggio.
                 Pickup = Make(0.36f, t => (float)Math.Sin(t * 2 * Math.PI * (t < 0.09f ? 523 : t < 0.18f ? 659 : t < 0.27f ? 784 : 1047)) * (1 - t / 0.36f) * 0.45f);
+                // A rumbling roar, played back to back while the boots fire.
+                float rl = 0;
+                Rocket = Make(0.3f, t => { rl += (noise() - rl) * 0.18f; float env = Math.Min(1, t / 0.03f) * Math.Min(1, (0.3f - t) / 0.06f); return (rl * 1.6f + noise() * 0.15f) * env * 0.7f; });
                 Click = Make(0.04f, t => (float)Math.Sin(t * 2 * Math.PI * 900) * (1 - t / 0.04f) * 0.4f);
                 foreach (var x in new[] { Shot, Reload, Bonk, Swing, SmgShot, SmgReload, Pickup }) kind[x] = 0;
-                foreach (var x in new[] { Jump, Pad, Dash }) kind[x] = 1;
+                foreach (var x in new[] { Jump, Pad, Dash, Rocket }) kind[x] = 1;
                 foreach (var x in new[] { Hit, Kill, Hurt, Death }) kind[x] = 2;
                 kind[Click] = 3;
                 ok = true;

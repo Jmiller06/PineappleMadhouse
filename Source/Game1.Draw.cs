@@ -29,6 +29,17 @@ namespace PineappleMadhouse
             {
                 eye = edCam; camYaw = edYaw; camPitch = edPitch;
             }
+            else if (demoMode == "boots")
+            {
+                // Close-up of the rocket boots on top of the disco platform.
+                eye = new Vector3(1.3f, 4.3f, 1.9f);
+                camYaw = Tuning.YawTo(-eye); camPitch = -0.2f;
+            }
+            else if (demoMode == "rocket")
+            {
+                eye = new Vector3(9.6f, 1.5f, -3.4f);
+                camYaw = Tuning.YawTo(new Vector3(10.3f, 0, -1) - eye); camPitch = -0.05f;
+            }
             else if (demoMode == "pickup")
             {
                 // Close-up of the SMG pickup under the disco platform.
@@ -65,13 +76,13 @@ namespace PineappleMadhouse
 
             DrawWorld(view, proj, eye, me);
             if (screen == Screen.Editor) DrawEditorWorld(view, proj);
-            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup") DrawViewModel(view, aspect);
+            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup" && demoMode != "boots" && demoMode != "rocket") DrawViewModel(view, aspect);
 
             sb.Begin(samplerState: SamplerState.PointClamp);
             if (screen == Screen.Menu) { if (optionsOpen) DrawOptions(); else DrawMenu(); }
             else if (screen == Screen.Connecting) { Panel(new Rectangle(0, VH / 2 - 30 * UiScale, VW, 60 * UiScale)); TextC(session is ClientSession cs && cs.Connected ? "GETTING THE MAP FROM THE HOST..." : "KNOCKING ON " + addrText + " ...", VH / 2 - 8 * UiScale, 2, Color.White); TextC("ESC TO GIVE UP", VH / 2 + 12 * UiScale, 1, Color.Gray); }
             else if (screen == Screen.Editor) DrawEditorUi(view, proj);
-            else if (me != null && demoMode != "pickup") DrawHud(me, view, proj);
+            else if (me != null && demoMode != "pickup" && demoMode != "boots" && demoMode != "rocket") DrawHud(me, view, proj);
             sb.End();
             uiClick = false;
 
@@ -197,23 +208,80 @@ namespace PineappleMadhouse
             }
         }
 
-        /// <summary>A pickup: the gun turning slowly and bobbing over a blue star. Once taken, only a faint star shows until it comes back.</summary>
+        /// <summary>
+        /// A pickup turning slowly and bobbing over a star: the SMG over a blue one, rocket boots over a green one.
+        /// Once taken, only a faint star shows until it comes back.
+        /// </summary>
         void DrawPickup(PickupSpot s, bool there, int index)
         {
             Vector3 c = s.Pos + new Vector3(0, 0.03f, 0);
             float glow = 0.8f + 0.2f * (float)Math.Sin(time * 3 + index);
+            bool boots = s.Kind == Tuning.PickupBoots;
+            Color rim = boots ? new Color(150, 255, 140) : new Color(120, 190, 255), fill = boots ? new Color(30, 200, 50) : new Color(25, 90, 255);
             if (!there)
             {
-                FlatStar(c, 0.9f, 0, new Color(40, 70, 140, 140));
+                FlatStar(c, 0.9f, 0, new Color(fill.R / 3, fill.G / 3, fill.B / 3, 140));
                 return;
             }
-            FlatStar(c, 1.1f, 0, new Color((int)(120 * glow), (int)(190 * glow), 255));
-            FlatStar(c + new Vector3(0, 0.01f, 0), 0.9f, 0, new Color((int)(25 * glow), (int)(90 * glow), (int)(255 * glow)));
+            FlatStar(c, 1.1f, 0, new Color(rim.ToVector3() * glow));
+            FlatStar(c + new Vector3(0, 0.01f, 0), 0.9f, 0, new Color(fill.ToVector3() * glow));
             float bob = 0.12f * (float)Math.Sin(time * 2.2f + index);
+            float spin = time * 1.1f + index;
+            if (boots)
+            {
+                Matrix b = Matrix.CreateTranslation(0, 0, 0.03f) * Matrix.CreateScale(1.9f) * Matrix.CreateRotationY(spin) * Matrix.CreateTranslation(s.Pos + new Vector3(0, 0.45f + bob, 0));
+                DrawBoot(Matrix.CreateTranslation(-0.17f, 0, 0) * b, -1, false);
+                DrawBoot(Matrix.CreateTranslation(0.17f, 0, 0) * b, 1, false);
+                return;
+            }
             // Spin about the middle of the gun, not its grip.
-            Matrix m = Matrix.CreateTranslation(0, -0.02f, 0.15f) * Matrix.CreateScale(2.2f) * Matrix.CreateRotationY(time * 1.1f + index)
+            Matrix m = Matrix.CreateTranslation(0, -0.02f, 0.15f) * Matrix.CreateScale(2.2f) * Matrix.CreateRotationY(spin)
                      * Matrix.CreateTranslation(s.Pos + new Vector3(0, 0.75f + bob, 0));
             DrawMp5(m, 0);
+        }
+
+        /// <summary>
+        /// One rocket boot: a wheat-coloured steel-toed work boot with a space-shuttle booster strapped to its outer side
+        /// (side -1 is the left foot, 1 the right). The sole is at the origin and the toe points down -Z.
+        /// </summary>
+        void DrawBoot(Matrix m, int side, bool firing)
+        {
+            Color wheat = new Color(206, 150, 66), sole = new Color(72, 46, 26), collar = new Color(96, 56, 26), lace = new Color(40, 26, 16);
+            Color white = new Color(240, 240, 235), soot = new Color(35, 35, 38);
+            batch.Box(m, new Vector3(-0.125f, 0, -0.215f), new Vector3(0.125f, 0.05f, 0.14f), Tiles.White, sole);
+            batch.Box(m, new Vector3(-0.115f, 0.05f, -0.2f), new Vector3(0.115f, 0.145f, 0.13f), Tiles.White, wheat);
+            batch.Box(m, new Vector3(-0.115f, 0.145f, -0.06f), new Vector3(0.115f, 0.31f, 0.13f), Tiles.White, wheat);
+            batch.Box(m, new Vector3(-0.122f, 0.3f, -0.07f), new Vector3(0.122f, 0.35f, 0.14f), Tiles.White, collar);
+            // Steel toe cap.
+            batch.Box(m, new Vector3(-0.121f, 0.05f, -0.218f), new Vector3(0.121f, 0.125f, -0.12f), Tiles.Metal, Color.White);
+            // Laces up the front.
+            for (int i = 0; i < 4; i++)
+            {
+                float y = 0.16f + i * 0.04f;
+                batch.Box(m, new Vector3(-0.06f, y, -0.066f), new Vector3(0.06f, y + 0.012f, -0.056f), Tiles.White, lace);
+            }
+            batch.Box(m, new Vector3(-0.05f, 0.14f, -0.12f), new Vector3(0.05f, 0.15f, -0.06f), Tiles.White, lace);
+
+            // The booster: a white solid-rocket tube with a pointed nose, strapped on with a grey band.
+            Matrix r = Matrix.CreateTranslation(side * 0.2f, 0, 0.03f) * m;
+            batch.Box(m, new Vector3(side > 0 ? 0.11f : -0.175f, 0.18f, 0.0f), new Vector3(side > 0 ? 0.175f : -0.11f, 0.21f, 0.06f), Tiles.Metal, Color.White);
+            batch.Box(m, new Vector3(side > 0 ? 0.11f : -0.175f, 0.08f, 0.0f), new Vector3(side > 0 ? 0.175f : -0.11f, 0.1f, 0.06f), Tiles.Metal, Color.White);
+            batch.Box(r, new Vector3(-0.032f, 0.07f, -0.032f), new Vector3(0.032f, 0.36f, 0.032f), Tiles.White, white);
+            batch.Box(r, new Vector3(-0.034f, 0.12f, -0.034f), new Vector3(0.034f, 0.13f, 0.034f), Tiles.White, new Color(200, 200, 195));
+            batch.Box(r, new Vector3(-0.034f, 0.29f, -0.034f), new Vector3(0.034f, 0.3f, 0.034f), Tiles.White, new Color(200, 200, 195));
+            batch.Box(r, new Vector3(-0.022f, 0.36f, -0.022f), new Vector3(0.022f, 0.4f, 0.022f), Tiles.White, white);
+            batch.Box(r, new Vector3(-0.011f, 0.4f, -0.011f), new Vector3(0.011f, 0.425f, 0.011f), Tiles.White, white);
+            // The nozzle, flared and pointing out the back.
+            Matrix nz = Matrix.CreateRotationX(-0.5f) * Matrix.CreateTranslation(0, 0.07f, 0.03f) * r;
+            batch.Box(nz, new Vector3(-0.026f, -0.026f, 0), new Vector3(0.026f, 0.026f, 0.05f), Tiles.White, soot);
+            batch.Box(nz, new Vector3(-0.036f, -0.036f, 0.05f), new Vector3(0.036f, 0.036f, 0.08f), Tiles.White, soot);
+            if (firing)
+            {
+                // Flickering flame out of the nozzle; the smoke is particles.
+                float len = 0.22f + (float)rng.NextDouble() * 0.2f;
+                batch.Box(nz, new Vector3(-0.034f, -0.034f, 0.08f), new Vector3(0.034f, 0.034f, 0.08f + len), Tiles.White, new Color(255, 120, 20));
+                batch.Box(nz, new Vector3(-0.02f, -0.02f, 0.07f), new Vector3(0.02f, 0.02f, 0.08f + len * 0.6f), Tiles.White, new Color(255, 240, 160));
+            }
         }
 
         /// <summary>
@@ -268,6 +336,11 @@ namespace PineappleMadhouse
 
             batch.Box(Hinge(0.75f, swing), new Vector3(-0.24f, 0, -0.11f), new Vector3(-0.03f, 0.75f, 0.11f), Tiles.White, pants);
             batch.Box(Hinge(0.75f, -swing), new Vector3(0.03f, 0, -0.11f), new Vector3(0.24f, 0.75f, 0.11f), Tiles.White, pants);
+            if (p.Boots)
+            {
+                DrawBoot(Matrix.CreateTranslation(-0.135f, -0.01f, 0) * Hinge(0.75f, swing), -1, p.Thrust);
+                DrawBoot(Matrix.CreateTranslation(0.135f, -0.01f, 0) * Hinge(0.75f, -swing), 1, p.Thrust);
+            }
             batch.Box(root, new Vector3(-0.28f, 0.75f, -0.16f), new Vector3(0.28f, 1.38f, 0.16f), Tiles.Shirt, shirt);
             batch.Box(Hinge(1.33f, -swing * 0.6f), new Vector3(-0.42f, 0.8f, -0.08f), new Vector3(-0.28f, 1.36f, 0.08f), Tiles.White, skin);
 
@@ -510,6 +583,18 @@ namespace PineappleMadhouse
                 Fill(new Rectangle(hx, hy + 8 * u, 120 * u, 8 * u), new Color(0, 0, 0, 160));
                 Fill(new Rectangle(hx, hy + 8 * u, 120 * u * me.Health / 100, 8 * u), me.Health > 50 ? new Color(120, 255, 100) : me.Health > 25 ? new Color(255, 210, 0) : new Color(255, 70, 70));
                 Text(me.Health.ToString(), hx + 96 * u, hy - 2 * u, 1, Color.White);
+
+                // Rocket boots: time left and fuel.
+                if (mover.Boots > 0)
+                {
+                    int by = hy - 38 * u;
+                    Panel(new Rectangle(hx - 4 * u, by - 6 * u, 128 * u, 28 * u));
+                    Text("ROCKET BOOTS", hx, by - 2 * u, 1, new Color(90, 240, 100));
+                    Text((int)Math.Ceiling(mover.Boots) + "S", hx + 120 * u - TextW((int)Math.Ceiling(mover.Boots) + "S", 1), by - 2 * u, 1, mover.Boots < 5 ? new Color(255, 120, 120) : Color.White);
+                    Fill(new Rectangle(hx, by + 8 * u, 120 * u, 8 * u), new Color(0, 0, 0, 160));
+                    Fill(new Rectangle(hx, by + 8 * u, (int)(120 * u * mover.Fuel / Tuning.BootsFuel), 8 * u), mover.Thrusting ? new Color(255, 150, 30) : new Color(90, 240, 100));
+                    Text("FUEL", hx + 2 * u, by + 9 * u, 1, Color.White);
+                }
 
                 // Weapon.
                 string wname = weapon == Weapon.Rifle ? "1 BOLT-ACTION RIFLE" : weapon == Weapon.Smg ? "3 SUBMACHINE GUN" : "2 SHILLELAGH";

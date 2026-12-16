@@ -18,13 +18,14 @@ namespace PineappleMadhouse
         static readonly int[] BlockTiles =
             { Tiles.Crate, Tiles.Brick, Tiles.Hazard, Tiles.Metal, Tiles.Wood, Tiles.Barrel, Tiles.Cow, Tiles.Disco, Tiles.Tunnel, Tiles.Wall, Tiles.Floor, Tiles.Pineapple, Tiles.Leaf, Tiles.Pad, Tiles.White };
         static readonly float[] GridSizes = { 0.25f, 0.5f, 1f, 2f };
+        static readonly string[] PickupLabels = { "SUBMACHINE GUN", "ROCKET BOOTS" };
         static readonly string[] DirLabels = { "+X (EAST)", "+Z (SOUTH)", "-X (WEST)", "-Z (NORTH)" };
 
         MapData edMap;
         Level edLevel;
         Vector3 edCam; float edYaw, edPitch;
         Tool edTool = Tool.Box;
-        int edSel = -1, edGridIx = 1, edTile = Tiles.Crate, edRampTile = Tiles.Hazard, edDir, edDecor;
+        int edSel = -1, edGridIx = 1, edTile = Tiles.Crate, edRampTile = Tiles.Hazard, edDir, edDecor, edPickup;
         float edHeight = 2f;
         float EdGrid => GridSizes[edGridIx];
         readonly List<string> edUndo = new List<string>(), edRedo = new List<string>();
@@ -296,6 +297,7 @@ namespace PineappleMadhouse
                 if (cycle != 0)
                 {
                     if (edTool == Tool.Decor) edDecor = (edDecor + cycle + MapData.DecorNames.Length) % MapData.DecorNames.Length;
+                    else if (edTool == Tool.Pickup) edPickup = (edPickup + cycle + MapData.PickupNames.Length) % MapData.PickupNames.Length;
                     else if (edTool == Tool.Ramp) edRampTile = NextTile(edRampTile, cycle);
                     else edTile = NextTile(edTile, cycle);
                 }
@@ -348,6 +350,7 @@ namespace PineappleMadhouse
                 {
                     if (solid) sel.Tile = NextTile(sel.Tile, cycle);
                     else if (sel.Type == PieceType.Decor) sel.Kind = (sel.Kind + cycle + MapData.DecorNames.Length) % MapData.DecorNames.Length;
+                    else if (sel.Type == PieceType.Pickup) sel.Kind = (sel.Kind + cycle + MapData.PickupNames.Length) % MapData.PickupNames.Length;
                 }
                 if (rotate)
                 {
@@ -459,7 +462,7 @@ namespace PineappleMadhouse
                     break;
                 default:
                 {
-                    var p = new Piece { Type = EdPointType, Pos = edCursor, Kind = edTool == Tool.Decor ? edDecor : 0 };
+                    var p = new Piece { Type = EdPointType, Pos = edCursor, Kind = edTool == Tool.Decor ? edDecor : edTool == Tool.Pickup ? edPickup : 0 };
                     if (p.Type == PieceType.Decor && p.Kind == 3) p.Pos += new Vector3(0, 8, 0); // the big pineapple floats
                     if (!EdRoom()) break;
                     EdPush(); edMap.Pieces.Add(p); edSel = edMap.Pieces.Count - 1; EdRebuild();
@@ -731,7 +734,7 @@ namespace PineappleMadhouse
                         Text(MapData.DecorNames[sel.Kind].ToUpperInvariant() + "  [ ]", x, y, 1, Color.White); y += 10 * u;
                         break;
                     case PieceType.Pickup:
-                        Text("SUBMACHINE GUN", x, y, 1, Color.White); y += 10 * u;
+                        Text(PickupLabels[sel.Kind] + "  [ ]", x, y, 1, Color.White); y += 10 * u;
                         break;
                 }
                 Text("AT " + F(sel.Min.X) + ", " + F(sel.Min.Y) + ", " + F(sel.Min.Z), x, y, 1, grey); y += 14 * u;
@@ -769,7 +772,8 @@ namespace PineappleMadhouse
                         help = new[] { "CLICK TO PLACE A SPAWN.", "8 IN TOTAL IS PLENTY." };
                         break;
                     case Tool.Pickup:
-                        help = new[] { "CLICK TO PLACE AN SMG", "PICKUP. IT COMES BACK", (int)Tuning.PickupRespawn + " S AFTER SOMEONE", "GRABS IT." };
+                        Text(PickupLabels[edPickup] + "  [ ]", x, y, 1, Color.White); y += 10 * u;
+                        help = new[] { "CLICK TO PLACE A PICKUP.", "[ ] CHANGES WHICH ONE.", "IT COMES BACK " + (int)Tuning.PickupRespawn + " S", "AFTER SOMEONE GRABS IT." };
                         break;
                     default:
                         help = new[] { "CLICK A PIECE TO SELECT IT,", "THEN DRAG IT OR USE THE KEYS." };

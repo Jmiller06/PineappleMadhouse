@@ -11,7 +11,7 @@ namespace PineappleMadhouse
     {
         enum Screen { Menu, Connecting, Playing, Editor }
 
-        struct Particle { public Vector3 Pos, Vel; public float Life, Size; public Color Color; }
+        struct Particle { public Vector3 Pos, Vel; public float Life, Size, Grav, Grow; public Color Color; }
         struct Tracer { public Vector3 A, B; public float Life; }
         class FeedLine { public string Text; public Color Color; public float Life; }
 
@@ -49,7 +49,7 @@ namespace PineappleMadhouse
         // The SMG, once picked up: rounds in the magazine and spare, time to the next shot, reload, and how far the spray has opened up.
         bool hasSmg;
         int smgMag, smgSpare;
-        float smgCd, smgReloadT, bloom, muzzleFlash;
+        float smgCd, smgReloadT, bloom, muzzleFlash, rocketSnd;
         string deathText = "", bannerText = "";
 
         readonly List<Particle> particles = new List<Particle>();
@@ -64,7 +64,7 @@ namespace PineappleMadhouse
         string nameText = "PLAYER", addrText = "127.0.0.1", menuError = "";
         int focus;
 
-        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup] [frames]: renders a frame to a file and exits. Used for testing.
+        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup|boots|rocket] [frames]: renders a frame to a file and exits. Used for testing.
         readonly string demoPath, demoMode = "game";
         readonly int demoFrames = 240;
         int frame;
@@ -111,7 +111,8 @@ namespace PineappleMadhouse
             else if (demoPath != null && demoMode != "menu")
             {
                 StartHost(false);
-                if (demoMode != "pickup" && demoMode != "smg") for (int i = 0; i < 7; i++) session.AddBot();
+                if (demoMode == "rocket") session.AddBot();
+                else if (demoMode != "pickup" && demoMode != "boots" && demoMode != "smg") for (int i = 0; i < 7; i++) session.AddBot();
             }
         }
 
@@ -223,6 +224,13 @@ namespace PineappleMadhouse
         void UpdatePlaying(float dt)
         {
             session.Update(dt);
+            if (demoMode == "rocket" && session.Players.Count > 1)
+            {
+                // Screenshot: a bot hovering on its rocket boots, seen from the side.
+                Player b = session.Players[1];
+                b.BootsLeft = 30; b.Boots = b.Thrust = true; b.Alive = true; b.Weapon = Weapon.Smg;
+                b.Pos = b.RenderPos = new Vector3(10, 1.4f, -1); b.Yaw = b.RenderYaw = MathHelper.PiOver2; b.Pitch = 0;
+            }
             if (session.Error != null) { LeaveToMenu(session.Error); return; }
             if (Pressed(Keys.Escape) && !session.Ended) { if (optionsOpen) CloseOptions(); else paused = !paused; }
 
@@ -263,7 +271,7 @@ namespace PineappleMadhouse
                     inp.Fwd = (kb.IsKeyDown(Keys.W) ? 1 : 0) - (kb.IsKeyDown(Keys.S) ? 1 : 0);
                     inp.Right = (kb.IsKeyDown(Keys.D) ? 1 : 0) - (kb.IsKeyDown(Keys.A) ? 1 : 0);
                     inp.Jump = kb.IsKeyDown(Keys.Space); inp.JumpPressed = Pressed(Keys.Space);
-                    inp.Dash = Pressed(Keys.LeftShift);
+                    inp.Dash = Pressed(Keys.LeftShift); inp.DashHeld = kb.IsKeyDown(Keys.LeftShift);
                     UpdateWeapons(me, dt);
                 }
             }
@@ -278,6 +286,14 @@ namespace PineappleMadhouse
                 if (mover.Grounded) walk += mover.HorizSpeed * dt * 1.6f;
                 me.Pos = mover.Pos; me.Yaw = yaw; me.Pitch = pitch; me.Weapon = weapon;
             }
+            me.Thrust = me.Alive && !session.Ended && mover.Thrusting;
+            if (me.Thrust)
+            {
+                EmitExhaust(mover.Pos, yaw, dt, true);
+                rocketSnd -= dt;
+                if (rocketSnd <= 0) { rocketSnd = 0.16f; sfx.Play(sfx.Rocket, 0.55f, ((float)rng.NextDouble() - 0.5f) * 0.1f); }
+            }
+            else rocketSnd = 0;
             me.RenderPos = me.Pos; me.RenderYaw = me.Yaw;
 
             if (session.IsHost && !session.Ended)
@@ -298,6 +314,12 @@ namespace PineappleMadhouse
                 p.WalkPhase += moved.Length() * 1.6f;
                 p.RenderYaw += MathHelper.WrapAngle(p.Yaw - p.RenderYaw) * (1 - (float)Math.Exp(-dt * 20));
                 p.SwingAnim = Math.Max(0, p.SwingAnim - dt);
+                if (p.Thrust && p.Alive && p.Boots)
+                {
+                    EmitExhaust(p.RenderPos, p.RenderYaw, dt, false);
+                    p.ThrustSnd -= dt;
+                    if (p.ThrustSnd <= 0) { p.ThrustSnd = 0.2f; sfx.Play(sfx.Rocket, MathHelper.Clamp(1.2f - Vector3.Distance(p.RenderPos, me.Pos) / 45f, 0.05f, 1f) * 0.4f); }
+                }
             }
         }
 
@@ -425,8 +447,16 @@ namespace PineappleMadhouse
                     sfx.Play(sfx.Shot, Vol(e.P1) * 0.8f, -0.1f);
                     break;
                 case EvType.Pickup:
-                    for (int i = 0; i < 24; i++) Burst(e.P1 + new Vector3(0, 1f, 0), 1, new Color(70, 140, 255), 4f);
-                    if (e.A == me.Id)
+                {
+                    bool bootsUp = e.Kind == Tuning.PickupBoots;
+                    for (int i = 0; i < 24; i++) Burst(e.P1 + new Vector3(0, 1f, 0), 1, bootsUp ? new Color(80, 230, 90) : new Color(70, 140, 255), 4f);
+                    if (e.A == me.Id && bootsUp)
+                    {
+                        mover.GiveBoots();
+                        bannerText = "ROCKET BOOTS! HOLD SHIFT TO BOOST, HOLD SPACE IN THE AIR TO FLY"; bannerT = 2.5f;
+                        sfx.Play(sfx.Pickup, 1, 0.3f);
+                    }
+                    else if (e.A == me.Id)
                     {
                         hasSmg = true; smgMag = Tuning.SmgMag; smgSpare = Tuning.SmgSpare; smgReloadT = 0; bloom = 0;
                         weapon = Weapon.Smg; reloadT = 0;
@@ -435,6 +465,7 @@ namespace PineappleMadhouse
                     }
                     else sfx.Play(sfx.Pickup, Vol(e.P1) * 0.5f);
                     break;
+                }
                 case EvType.Swing:
                     if (a != null) a.SwingAnim = 0.3f;
                     if (e.A != me.Id && a != null) sfx.Play(sfx.Swing, Vol(a.Pos));
@@ -460,12 +491,37 @@ namespace PineappleMadhouse
             }
         }
 
+        /// <summary>Flames and smoke blasting out of the back of a pair of rocket boots.</summary>
+        void EmitExhaust(Vector3 feet, float yawAt, float dt, bool own)
+        {
+            Matrix root = Matrix.CreateRotationY(yawAt) * Matrix.CreateTranslation(feet);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Vector3 nozzle = Vector3.Transform(new Vector3(side * 0.335f, 0.06f, 0.15f), root);
+                Vector3 back = Vector3.TransformNormal(new Vector3(0, -0.45f, 1), root);
+                // Your own flames are kept a little smaller so they don't fill the screen when you look down.
+                int flames = own ? 1 : 2;
+                for (int i = 0; i < flames; i++)
+                {
+                    Vector3 v = back * (3 + (float)rng.NextDouble() * 3) + new Vector3((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f) * 1.2f;
+                    Color c = rng.Next(3) == 0 ? new Color(255, 245, 170) : rng.Next(2) == 0 ? new Color(255, 160, 30) : new Color(255, 80, 20);
+                    particles.Add(new Particle { Pos = nozzle, Vel = v, Life = 0.08f + (float)rng.NextDouble() * 0.12f, Size = 0.05f + (float)rng.NextDouble() * 0.05f, Grav = -2, Color = c });
+                }
+                if (rng.NextDouble() < dt * 45)
+                {
+                    Vector3 v = back * (1.5f + (float)rng.NextDouble() * 1.5f) + new Vector3((float)rng.NextDouble() - 0.5f, 0, (float)rng.NextDouble() - 0.5f) * 0.8f;
+                    int g = 110 + rng.Next(70);
+                    particles.Add(new Particle { Pos = nozzle + back * 0.25f, Vel = v, Life = 0.7f + (float)rng.NextDouble() * 0.6f, Size = 0.05f, Grav = -1.2f, Grow = 0.1f, Color = new Color(g, g, g, 200) });
+                }
+            }
+        }
+
         void Burst(Vector3 at, int count, Color color, float speed)
         {
             for (int i = 0; i < count; i++)
             {
                 var v = new Vector3((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() * 0.9f, (float)rng.NextDouble() - 0.5f) * speed * 2;
-                particles.Add(new Particle { Pos = at, Vel = v, Life = 0.5f + (float)rng.NextDouble() * 0.7f, Size = 0.04f + (float)rng.NextDouble() * 0.05f, Color = color });
+                particles.Add(new Particle { Pos = at, Vel = v, Life = 0.5f + (float)rng.NextDouble() * 0.7f, Size = 0.04f + (float)rng.NextDouble() * 0.05f, Grav = 12, Color = color });
             }
         }
 
@@ -474,7 +530,8 @@ namespace PineappleMadhouse
             kick = Math.Max(0, kick - dt * 5); muzzleFlash = Math.Max(0, muzzleFlash - dt); hitMarker = Math.Max(0, hitMarker - dt); hurtFlash = Math.Max(0, hurtFlash - dt * 2); bannerT = Math.Max(0, bannerT - dt);
             for (int i = particles.Count - 1; i >= 0; i--)
             {
-                var p = particles[i]; p.Life -= dt; p.Vel.Y -= 12 * dt; p.Pos += p.Vel * dt;
+                var p = particles[i]; p.Life -= dt; p.Vel.Y -= p.Grav * dt; p.Pos += p.Vel * dt; p.Size += p.Grow * dt;
+                if (p.Grow > 0) p.Vel *= 1 - Math.Min(1, dt * 3);
                 if (p.Pos.Y < 0.03f && p.Vel.Y < 0) { p.Pos.Y = 0.03f; p.Vel = new Vector3(p.Vel.X * 0.5f, -p.Vel.Y * 0.4f, p.Vel.Z * 0.5f); }
                 if (p.Life <= 0) particles.RemoveAt(i); else particles[i] = p;
             }
