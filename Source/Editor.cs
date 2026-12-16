@@ -171,6 +171,7 @@ namespace PineappleMadhouse
                 EdSay("UNSAVED CHANGES! CTRL+S SAVES. CLOSE AGAIN TO QUIT ANYWAY.");
                 return;
             }
+            SaveSettings();
             base.OnExiting(sender, args);
         }
 

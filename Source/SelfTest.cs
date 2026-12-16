@@ -111,11 +111,13 @@ namespace PineappleMadhouse
             var match = new Match(lvl, 1234);
             for (int i = 0; i < 9; i++) match.AddBot();
             Check(match.Players.Count == 8, "bots stop at 8 players");
-            bool sane = true; int shots = 0, swings = 0;
+            bool sane = true; int shots = 0, swings = 0, heads = 0, rifleKills = 0;
             for (int i = 0; i < 60 * 240; i++)
             {
                 match.Tick(1f / 60f);
-                foreach (var e in match.Events) { if (e.Type == EvType.Shot) shots++; if (e.Type == EvType.Swing) swings++; }
+                foreach (var e in match.Events) { if (e.Type == EvType.Shot) shots++; if (e.Type == EvType.Swing) swings++;
+                    if (e.Type == EvType.Kill && e.Kind == (byte)KillKind.Headshot) { heads++; rifleKills++; }
+                    if (e.Type == EvType.Kill && e.Kind == (byte)KillKind.Rifle) rifleKills++; }
                 match.Events.Clear();
                 foreach (var p in match.Players)
                     if (!NetX.Finite(p.Pos) || Math.Abs(p.Pos.X) > 24 || Math.Abs(p.Pos.Z) > 24 || p.Pos.Y < -0.01f || p.Pos.Y > 12) sane = false;
@@ -123,9 +125,21 @@ namespace PineappleMadhouse
             int kills = 0; foreach (var p in match.Players) kills += p.Kills;
             Check(sane, "bots stay inside the arena for 4 minutes");
             Check(shots > 20 && swings > 0 && kills > 3, $"bots fight each other ({shots} shots, {swings} swings, {kills} kills)");
+            float headShare = shots == 0 ? 0 : heads / (float)shots;
+            Check(headShare < 0.1f, $"bots rarely headshot ({heads} headshots from {shots} shots, {headShare:P0}; 0.2.0 bots: 18%)");
             match.EndGame(); int before = shots; match.Tick(1); Check(match.Ended, "end game stops the match");
             match.Restart(); kills = 0; foreach (var p in match.Players) kills += p.Kills;
             Check(!match.Ended && kills == 0, "new game clears the scoreboard");
+
+            Console.WriteLine("Settings");
+            string setPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pm-settings-" + Guid.NewGuid().ToString("N") + ".json");
+            new Settings { Name = "Duck Norris", Address = "10.0.0.7", Master = 0.4f, Weapons = 2f, Hits = float.NaN }.Save(setPath);
+            var loadedSet = Settings.Load(setPath);
+            Check(loadedSet.Name == "DUCK NORRIS" && loadedSet.Address == "10.0.0.7" && loadedSet.Master == 0.4f && loadedSet.Weapons == 1f && loadedSet.Hits == 1f,
+                "name, address and volumes survive a restart (out-of-range volumes are fixed)");
+            System.IO.File.WriteAllText(setPath, "{ this is not json");
+            Check(Settings.Load(setPath).Name == null && Settings.Load(setPath).Master == 0.8f, "a broken settings file falls back to the defaults");
+            System.IO.File.Delete(setPath);
 
             Console.WriteLine("Networking");
             var custom = MapData.Madhouse(); custom.Name = "TEST MAP";

@@ -62,7 +62,7 @@ namespace PineappleMadhouse
             if (me != null && me.Alive && demoMode != "top") DrawViewModel(view, aspect);
 
             sb.Begin(samplerState: SamplerState.PointClamp);
-            if (screen == Screen.Menu) DrawMenu();
+            if (screen == Screen.Menu) { if (optionsOpen) DrawOptions(); else DrawMenu(); }
             else if (screen == Screen.Connecting) { Panel(new Rectangle(0, VH / 2 - 30 * UiScale, VW, 60 * UiScale)); TextC(session is ClientSession cs && cs.Connected ? "GETTING THE MAP FROM THE HOST..." : "KNOCKING ON " + addrText + " ...", VH / 2 - 8 * UiScale, 2, Color.White); TextC("ESC TO GIVE UP", VH / 2 + 12 * UiScale, 1, Color.Gray); }
             else if (screen == Screen.Editor) DrawEditorUi(view, proj);
             else if (me != null) DrawHud(me, view, proj);
@@ -351,7 +351,8 @@ namespace PineappleMadhouse
             if (Button(new Rectangle(x, y, w, h), "HOST A GAME")) pending = () => StartHost(); y += 24 * u;
             if (Button(new Rectangle(x, y, w, h), "JOIN A GAME")) pending = StartJoin; y += 24 * u;
             if (Button(new Rectangle(x, y, w, h), "MAP EDITOR")) pending = () => OpenEditor(menuMap.Clone()); y += 24 * u;
-            if (Button(new Rectangle(x, y, w, h), "QUIT", new Color(90, 30, 50))) pending = Exit;
+            if (Button(new Rectangle(x, y, w / 2 - 2 * u, h), "OPTIONS")) pending = OpenOptions;
+            if (Button(new Rectangle(x + w / 2 + 2 * u, y, w / 2 - 2 * u, h), "QUIT", new Color(90, 30, 50))) pending = Exit;
             Text("V" + GameVersion.Current, 4 * u, VH - 10 * u, 1, new Color(255, 255, 255, 170));
             TextC("WASD MOVE - SPACE JUMP, AGAIN IN MID AIR, HOLD TO BUNNY HOP - SHIFT DASH", VH - 34 * u, 1, Color.White);
             TextC("CLICK FIRE - RIGHT CLICK ZOOM - R RELOAD - 1 2 OR Q SWAP - TAB SCORES - ESC MENU", VH - 22 * u, 1, Color.White);
@@ -426,6 +427,7 @@ namespace PineappleMadhouse
             if (session.ShowNotice) Text(session.Notice, 8 * u, 20 * u, 1, new Color(255, 120, 120));
 
             if (session.Ended) DrawEnded();
+            else if (paused && optionsOpen) DrawOptions();
             else if (paused) DrawPause();
             else if (scores) DrawScores(cy - 110 * u, "SCOREBOARD");
         }
@@ -456,9 +458,10 @@ namespace PineappleMadhouse
         void DrawPause()
         {
             int u = UiScale, w = 200 * u, x = (VW - w) / 2, h = 22 * u, y = VH / 2 - 100 * u;
-            Panel(new Rectangle(x - 16 * u, y - 16 * u, w + 32 * u, (session.IsHost ? 208 : 108) * u));
+            Panel(new Rectangle(x - 16 * u, y - 16 * u, w + 32 * u, (session.IsHost ? 258 : 136) * u));
             TextC("PAUSED-ISH (THE GAME GOES ON)", y - 6 * u, 1, new Color(255, 210, 0)); y += 12 * u;
             if (Button(new Rectangle(x, y, w, h), "BACK TO IT")) pending = () => paused = false; y += 28 * u;
+            if (Button(new Rectangle(x, y, w, h), "OPTIONS")) pending = OpenOptions; y += 28 * u;
             if (session.IsHost)
             {
                 int bots = ((HostSession)session).Match.BotCount;
@@ -473,7 +476,14 @@ namespace PineappleMadhouse
             {
                 TextC("FRIENDS JOIN WITH YOUR ADDRESS:", y, 1, new Color(60, 240, 255)); y += 11 * u;
                 TextC(HostSession.LocalAddresses(), y, 1, Color.White); y += 11 * u;
-                TextC("UDP PORT " + Tuning.Port, y, 1, Color.Gray);
+                TextC("UDP PORT " + Tuning.Port + " (SAME NETWORK)", y, 1, Color.Gray); y += 15 * u;
+                var fwd = ((HostSession)session).Forward;
+                if (fwd != null)
+                {
+                    var col = fwd.Current == PortForward.State.Open ? new Color(120, 255, 140) : fwd.Current == PortForward.State.Failed ? new Color(255, 120, 120) : Color.White;
+                    TextC(fwd.Line1, y, 1, col); y += 11 * u;
+                    if (fwd.Line2 != null) TextC(fwd.Line2, y, 1, Color.White);
+                }
             }
         }
 

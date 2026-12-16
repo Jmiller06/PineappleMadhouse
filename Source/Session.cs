@@ -73,7 +73,10 @@ namespace PineappleMadhouse
 
         readonly byte[] packedMap;
 
-        public HostSession(string name, int port, bool networked = true, int seed = 0, string version = null, MapData map = null)
+        /// <summary>The router port opening, when this host asked for it (null otherwise).</summary>
+        public PortForward Forward { get; private set; }
+
+        public HostSession(string name, int port, bool networked = true, int seed = 0, string version = null, MapData map = null, bool upnp = false)
         {
             Version = version ?? GameVersion.Current;
             map = map ?? MapData.Madhouse();
@@ -107,6 +110,7 @@ namespace PineappleMadhouse
             l.NetworkReceiveEvent += (peer, r, ch, dm) => { try { Receive(peer, r); } catch (Exception) { peer.Disconnect(); } };
             net = new NetManager(l) { AutoRecycle = true, DisconnectTimeout = 8000 };
             if (!net.Start(port)) { net = null; Notice = "PORT " + port + " IS BUSY - NOBODY CAN JOIN"; }
+            else if (upnp) Forward = new PortForward(port);
         }
 
         void Receive(NetPeer peer, NetDataReader r)
@@ -182,7 +186,7 @@ namespace PineappleMadhouse
         public override void RemoveBot() { Match.RemoveBot(); }
         public override void EndGame() { Match.EndGame(); }
         public override void Restart() { Match.Restart(); }
-        public override void Close() { net?.Stop(); }
+        public override void Close() { net?.Stop(); Forward?.Dispose(); Forward = null; }
 
         /// <summary>Addresses other players on the same network can type in to join.</summary>
         public static string LocalAddresses()

@@ -29,7 +29,7 @@ namespace PineappleMadhouse
         readonly Batcher batch = new Batcher();
         Sfx sfx;
         readonly Updater updater = new Updater();
-        readonly bool noUpdate;
+        readonly bool noUpdate, noUpnp;
         Level menuLevel, shownLevel;
         List<MapLibrary.Entry> maps;
         int mapIndex;
@@ -82,7 +82,10 @@ namespace PineappleMadhouse
                 IsFixedTimeStep = true;
             }
             noUpdate = demoPath != null || Array.IndexOf(args, "--no-update") >= 0;
-            nameText = NetX.CleanName(Environment.UserName);
+            settings = demoPath != null ? new Settings() : Settings.Load();
+            nameText = settings.Name ?? NetX.CleanName(Environment.UserName);
+            addrText = settings.Address;
+            noUpnp = Array.IndexOf(args, "--no-upnp") >= 0;
         }
 
         protected override void LoadContent()
@@ -93,7 +96,7 @@ namespace PineappleMadhouse
             sky = Art.BuildSky(GraphicsDevice);
             white = new Texture2D(GraphicsDevice, 1, 1); white.SetData(new[] { Color.White });
             fx = new BasicEffect(GraphicsDevice) { TextureEnabled = true, VertexColorEnabled = true, LightingEnabled = false, Texture = atlas };
-            sfx = new Sfx();
+            sfx = new Sfx { Settings = settings };
             maps = MapLibrary.List();
             menuMap = MapData.Madhouse();
             menuLevel = new Level(menuMap);
@@ -133,12 +136,14 @@ namespace PineappleMadhouse
 
         void StartHost(bool networked = true)
         {
-            session = new HostSession(nameText, Tuning.Port, networked, map: menuMap);
+            SaveSettings();
+            session = new HostSession(nameText, Tuning.Port, networked, map: menuMap, upnp: networked && !noUpnp && demoPath == null);
             EnterGame();
         }
 
         void StartJoin()
         {
+            SaveSettings();
             session = new ClientSession(nameText, addrText, Tuning.Port);
             screen = Screen.Connecting; menuError = "";
         }
@@ -152,6 +157,7 @@ namespace PineappleMadhouse
 
         void LeaveToMenu(string message = "")
         {
+            if (optionsOpen) CloseOptions();
             session?.Close(); session = null;
             if (testingMap) { BackToEditor(); return; }
             ShowLevel(menuLevel);
@@ -186,6 +192,7 @@ namespace PineappleMadhouse
             {
                 case Screen.Menu:
                     IsMouseVisible = true;
+                    if (optionsOpen && Pressed(Keys.Escape)) CloseOptions();
                     // Only restart into an update from the menu, never out from under a game.
                     if (updater.ReadyToRestart) updater.ApplyAndRestart();
                     break;
@@ -213,7 +220,7 @@ namespace PineappleMadhouse
         {
             session.Update(dt);
             if (session.Error != null) { LeaveToMenu(session.Error); return; }
-            if (Pressed(Keys.Escape) && !session.Ended) paused = !paused;
+            if (Pressed(Keys.Escape) && !session.Ended) { if (optionsOpen) CloseOptions(); else paused = !paused; }
 
             bool captured = !paused && !session.Ended && IsActive && demoPath == null;
             IsMouseVisible = !captured;
