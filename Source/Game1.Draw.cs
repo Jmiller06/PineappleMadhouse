@@ -63,7 +63,7 @@ namespace PineappleMadhouse
 
             sb.Begin(samplerState: SamplerState.PointClamp);
             if (screen == Screen.Menu) DrawMenu();
-            else if (screen == Screen.Connecting) { Panel(new Rectangle(0, VH / 2 - 30 * UiScale, VW, 60 * UiScale)); TextC("KNOCKING ON " + addrText + " ...", VH / 2 - 8 * UiScale, 2, Color.White); TextC("ESC TO GIVE UP", VH / 2 + 12 * UiScale, 1, Color.Gray); }
+            else if (screen == Screen.Connecting) { Panel(new Rectangle(0, VH / 2 - 30 * UiScale, VW, 60 * UiScale)); TextC(session is ClientSession cs && cs.Connected ? "GETTING THE MAP FROM THE HOST..." : "KNOCKING ON " + addrText + " ...", VH / 2 - 8 * UiScale, 2, Color.White); TextC("ESC TO GIVE UP", VH / 2 + 12 * UiScale, 1, Color.Gray); }
             else if (screen == Screen.Editor) DrawEditorUi(view, proj);
             else if (me != null) DrawHud(me, view, proj);
             sb.End();
@@ -273,6 +273,21 @@ namespace PineappleMadhouse
             }
         }
 
+        /// <summary>Splits text into lines of at most max characters, breaking at spaces.</summary>
+        static List<string> Wrap(string s, int max)
+        {
+            var lines = new List<string>();
+            max = Math.Max(10, max);
+            while (s.Length > max)
+            {
+                int cut = s.LastIndexOf(' ', max);
+                if (cut <= 0) cut = max;
+                lines.Add(s.Substring(0, cut).TrimEnd()); s = s.Substring(cut).TrimStart();
+            }
+            if (s.Length > 0) lines.Add(s);
+            return lines;
+        }
+
         void TextC(string s, int y, int scale, Color c) => Text(s, (VW - TextW(s, scale)) / 2, y, scale, c);
         void Fill(Rectangle r, Color c) => sb.Draw(white, r, c);
         void Panel(Rectangle r) { Fill(r, new Color(20, 8, 40, 215)); Fill(new Rectangle(r.X, r.Y, r.Width, 2 * UiScale), new Color(255, 60, 200)); Fill(new Rectangle(r.X, r.Bottom - 2 * UiScale, r.Width, 2 * UiScale), new Color(60, 240, 255)); }
@@ -308,7 +323,21 @@ namespace PineappleMadhouse
                 int bounce = (int)(Math.Sin(time * 3 + i * 0.6f) * 4 * u);
                 Text(title[i].ToString(), tx + i * Art.GlyphW * 4 * u, 40 * u + bounce, 4, PlayerColors[(i + (int)(time * 2)) % 8]);
             }
-            TextC("AN ARENA SHOOTER OF QUESTIONABLE TASTE", 82 * u, 1, Color.White);
+            // A long error (such as a version mismatch) wraps over the subtitle instead of running off the
+            // screen, and the updater's progress stays visible under it.
+            if (menuError.Length > 0)
+            {
+                var lines = Wrap(menuError, Math.Min(80, (VW - 40 * u) / (Art.GlyphW * u)));
+                int total = lines.Count + (updater.Status.Length > 0 ? 1 : 0);
+                int ey = 88 * u - (total - 1) * 10 * u;
+                foreach (var line in lines) { TextC(line, ey, 1, new Color(255, 120, 120)); ey += 10 * u; }
+                if (updater.Status.Length > 0) TextC(updater.Status, ey, 1, new Color(120, 255, 140));
+            }
+            else
+            {
+                TextC("AN ARENA SHOOTER OF QUESTIONABLE TASTE", 82 * u, 1, Color.White);
+                if (updater.Status.Length > 0) TextC(updater.Status, 90 * u, 1, new Color(120, 255, 140));
+            }
 
             int w = 220 * u, x = cx - w / 2, y = 116 * u, h = 20 * u;
             Panel(new Rectangle(x - 16 * u, y - 20 * u, w + 32 * u, 204 * u));
@@ -323,8 +352,6 @@ namespace PineappleMadhouse
             if (Button(new Rectangle(x, y, w, h), "JOIN A GAME")) pending = StartJoin; y += 24 * u;
             if (Button(new Rectangle(x, y, w, h), "MAP EDITOR")) pending = () => OpenEditor(menuMap.Clone()); y += 24 * u;
             if (Button(new Rectangle(x, y, w, h), "QUIT", new Color(90, 30, 50))) pending = Exit;
-            if (menuError.Length > 0) TextC(menuError, 90 * u, 1, new Color(255, 120, 120));
-            else if (updater.Status.Length > 0) TextC(updater.Status, 90 * u, 1, new Color(120, 255, 140));
             Text("V" + GameVersion.Current, 4 * u, VH - 10 * u, 1, new Color(255, 255, 255, 170));
             TextC("WASD MOVE - SPACE JUMP, AGAIN IN MID AIR, HOLD TO BUNNY HOP - SHIFT DASH", VH - 34 * u, 1, Color.White);
             TextC("CLICK FIRE - RIGHT CLICK ZOOM - R RELOAD - 1 2 OR Q SWAP - TAB SCORES - ESC MENU", VH - 22 * u, 1, Color.White);
@@ -396,7 +423,7 @@ namespace PineappleMadhouse
                 Text(feed[i].Text, VW - TextW(feed[i].Text, 1) - 8 * u, 8 * u + i * 11 * u, 1, feed[i].Color * Math.Min(1, feed[i].Life));
 
             Text("TAB SCORES   ESC MENU" + (session.IsHost ? "   B ADD BOT   N REMOVE BOT" : ""), 8 * u, 8 * u, 1, new Color(255, 255, 255, 170));
-            if (session.Notice != null) Text(session.Notice, 8 * u, 20 * u, 1, new Color(255, 120, 120));
+            if (session.ShowNotice) Text(session.Notice, 8 * u, 20 * u, 1, new Color(255, 120, 120));
 
             if (session.Ended) DrawEnded();
             else if (paused) DrawPause();

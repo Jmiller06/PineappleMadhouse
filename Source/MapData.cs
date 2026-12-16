@@ -71,6 +71,14 @@ namespace PineappleMadhouse
         public float WallHeight = 7f;
         public List<Piece> Pieces = new List<Piece>();
 
+        /// <summary>
+        /// The most pieces a map may have (before symmetry copies them). Keeps the level fast to build and
+        /// small to send, and stops a broken or hostile map from swamping a guest. The editor enforces it too.
+        /// </summary>
+        public const int MaxPieces = 1000;
+        /// <summary>How far outside the arena walls a solid piece may sit before it is pulled back in.</summary>
+        public const float Slack = 20f;
+
         public MapData Clone()
         {
             var m = (MapData)MemberwiseClone();
@@ -192,6 +200,7 @@ namespace PineappleMadhouse
             if (root["pieces"] is JsonArray arr)
                 foreach (var n in arr)
                 {
+                    if (m.Pieces.Count >= MaxPieces) break;
                     if (!(n is JsonObject o)) continue;
                     try
                     {
@@ -223,11 +232,34 @@ namespace PineappleMadhouse
                             default: continue;
                         }
                         if (!NetX.Finite(p.Min) || !NetX.Finite(p.Max) || !float.IsFinite(p.Yaw)) continue;
+                        m.Keep(p);
                         m.Pieces.Add(p);
                     }
                     catch (Exception) { }
                 }
             return m;
+        }
+
+        /// <summary>
+        /// Pulls a piece back to where it can do no harm: solids stay near the arena, and spawns, pads and
+        /// decor stay inside its walls so nobody spawns into the void.
+        /// </summary>
+        void Keep(Piece p)
+        {
+            if (p.Type == PieceType.Box || p.Type == PieceType.Ramp)
+            {
+                float r = Size + Slack, top = WallHeight + 60;
+                Vector3 lo = new Vector3(-r, -20, -r), hi = new Vector3(r, top, r);
+                Vector3 a = Vector3.Clamp(p.Min, lo, hi), b = Vector3.Clamp(p.Max, lo, hi);
+                // A piece squeezed flat by the clamp keeps a sliver of size instead of vanishing.
+                b = Vector3.Max(b, a + new Vector3(0.05f));
+                p.Min = a; p.Max = b;
+            }
+            else
+            {
+                float r = Size - 0.5f;
+                p.Pos = Vector3.Clamp(p.Pos, new Vector3(-r, -20, -r), new Vector3(r, WallHeight + 60, r));
+            }
         }
 
         /// <summary>Compressed form sent from the host to each player who joins.</summary>
@@ -251,7 +283,7 @@ namespace PineappleMadhouse
             {
                 var buf = new char[4096]; var sb = new StringBuilder(); int n;
                 // A cap so a hostile host cannot make us inflate gigabytes.
-                while ((n = r.Read(buf, 0, buf.Length)) > 0) { sb.Append(buf, 0, n); if (sb.Length > 4_000_000) throw new FormatException("map too big"); }
+                while ((n = r.Read(buf, 0, buf.Length)) > 0) { sb.Append(buf, 0, n); if (sb.Length > 1_000_000) throw new FormatException("map too big"); }
                 return FromJson(sb.ToString());
             }
         }

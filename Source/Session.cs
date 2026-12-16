@@ -40,6 +40,9 @@ namespace PineappleMadhouse
         public int LocalId = -1;
         public string Error;          // set when the session is dead
         public string Notice;         // non-fatal info for the HUD
+        public float NoticeLeft = float.PositiveInfinity; // seconds the notice stays up
+        public bool ShowNotice => Notice != null && NoticeLeft > 0;
+        protected void Say(string notice, float seconds) { Notice = notice; NoticeLeft = seconds; }
         public abstract bool IsHost { get; }
         public abstract IList<Player> Players { get; }
         public abstract bool Ended { get; }
@@ -88,7 +91,15 @@ namespace PineappleMadhouse
                 int humans = Match.Players.Count - Match.BotCount;
                 var no = new NetDataWriter();
                 if (key != NetX.Key) req.Reject();
-                else if (theirs != Version) { no.Put((byte)2); no.Put(Version); req.Reject(no); }
+                else if (theirs != Version)
+                {
+                    // Old guests read this reply too, so its layout must never change.
+                    no.Put((byte)2); no.Put(Version); req.Reject(no);
+                    string who = theirs == null ? "UNKNOWN" : NetX.CleanMapName(theirs);
+                    Say(GameVersion.Compare(theirs, Version) < 0
+                        ? "A PLAYER ON OLD VERSION " + who + " TRIED TO JOIN. THEY NEED TO RESTART TO UPDATE."
+                        : "A PLAYER ON NEWER VERSION " + who + " TRIED TO JOIN. RESTART YOUR GAME TO UPDATE.", 8);
+                }
                 else if (humans >= Tuning.MaxPlayers) { no.Put((byte)1); req.Reject(no); }
                 else req.Accept();
             };
@@ -139,6 +150,7 @@ namespace PineappleMadhouse
         public override void Update(float dt)
         {
             net?.PollEvents();
+            NoticeLeft -= dt;
             Match.Tick(dt);
             foreach (var e in Match.Events)
             {
@@ -200,6 +212,10 @@ namespace PineappleMadhouse
         public override IList<Player> Players => players;
         public override bool Ended => ended;
         public bool Ready => LocalId >= 0 && Level != null && Local != null;
+        /// <summary>The host answered and let us in; we're waiting for the map and the first snapshot.</summary>
+        public bool Connected => server != null;
+
+        public static readonly string Unreachable = "COULD NOT REACH THE HOST. CHECK THE ADDRESS, AND THAT THE HOST LET PINEAPPLE MADHOUSE THROUGH THEIR FIREWALL (UDP PORT " + Tuning.Port + ").";
 
         public ClientSession(string name, string address, int port, string version = null)
         {
@@ -220,14 +236,15 @@ namespace PineappleMadhouse
                     if (info.Reason == DisconnectReason.ConnectionRejected && info.AdditionalData != null && info.AdditionalData.AvailableBytes > 0)
                     {
                         byte why = info.AdditionalData.GetByte();
-                        refusal = why == 2 ? "THE HOST IS ON VERSION " + info.AdditionalData.GetString(32) + ", YOU ARE ON " + version + ". UPDATE BOTH AND TRY AGAIN."
+                        refusal = why == 2 ? GameVersion.MismatchMessage(info.AdditionalData.GetString(32), version)
                                 : "THE GAME IS FULL";
                     }
                 }
                 catch (Exception) { }
                 Error = refusal != null ? refusal
                       : info.Reason == DisconnectReason.ConnectionRejected ? "THE HOST TURNED YOU AWAY"
-                      : info.Reason == DisconnectReason.ConnectionFailed ? "COULD NOT REACH THE HOST"
+                      : info.Reason == DisconnectReason.ConnectionFailed ? Unreachable
+                      : !Ready ? "LOST THE HOST WHILE JOINING (" + info.Reason.ToString().ToUpperInvariant() + ")"
                       : info.Reason == DisconnectReason.RemoteConnectionClose ? "THE HOST CLOSED THE GAME"
                       : "LOST CONNECTION (" + info.Reason.ToString().ToUpperInvariant() + ")";
             };
@@ -292,7 +309,13 @@ namespace PineappleMadhouse
         public override void Update(float dt)
         {
             net.PollEvents();
-            if (!Ready && Error == null) { waited += dt; if (waited > 8f) Error = "COULD NOT REACH THE HOST"; }
+            // Reaching the host gets 8 seconds. Once it lets us in, a big map over a slow link gets longer.
+            if (!Ready && Error == null)
+            {
+                waited += dt;
+                if (server == null && waited > 8f) Error = Unreachable;
+                else if (server != null && waited > 30f) Error = "THE HOST LET US IN BUT NEVER SENT THE MAP";
+            }
             sendTimer -= dt;
             Player me = Local;
             if (server != null && me != null && sendTimer <= 0)

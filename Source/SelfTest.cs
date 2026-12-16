@@ -55,6 +55,21 @@ namespace PineappleMadhouse
             Check(ml.Ramps.Count == 2 && ml.Ramps[1].MinX == -8 && ml.Ramps[1].MinZ == -6 && ml.Ramps[1].Dir == 2, "two-way rotation puts the copy diagonally opposite");
             Check(ml.Spawns.Count == 1, "a map with no spawns still gets one so a match can start");
             Check(MapData.FromJson("{\"pieces\":[{\"type\":\"wat\"},{\"type\":\"box\",\"min\":[0,0,0],\"max\":[1,1,1],\"tile\":\"nope\"},7]}").Pieces.Count == 1, "unknown pieces in a map file are skipped, not fatal");
+            var huge = new System.Text.StringBuilder("{\"size\":24,\"pieces\":[");
+            for (int i = 0; i < 1500; i++) huge.Append("{\"type\":\"box\",\"min\":[" + (i % 40) + ",0," + (i / 40) + "],\"max\":[" + (i % 40 + 0.5) + ",1," + (i / 40 + 0.5) + "]},");
+            huge.Append("{\"type\":\"box\",\"min\":[0,0,0],\"max\":[1,1,1]}]}");
+            Check(MapData.FromJson(huge.ToString()).Pieces.Count == MapData.MaxPieces, $"a map file with too many pieces is cut to {MapData.MaxPieces}");
+            var wild = MapData.FromJson("{\"size\":20,\"pieces\":[{\"type\":\"spawn\",\"pos\":[500,0,-900]},{\"type\":\"box\",\"min\":[0,0,0],\"max\":[1e30,1,1]}]}");
+            Check(Math.Abs(wild.Pieces[0].Pos.X) < 20 && Math.Abs(wild.Pieces[0].Pos.Z) < 20 && wild.Pieces[1].Max.X <= 20 + MapData.Slack,
+                "spawns outside the arena are pulled inside the walls, and runaway boxes are reined in");
+            bool bombStopped = false;
+            try { MapData.Unpack(Deflate(new string(' ', 3_000_000))); } catch (FormatException) { bombStopped = true; }
+            Check(bombStopped, "a map that inflates to megabytes is refused instead of eating memory");
+            bool junkStopped = false;
+            try { MapData.Unpack(new byte[] { 1, 2, 3, 4, 5, 250, 251 }); } catch (Exception) { junkStopped = true; }
+            Check(junkStopped, "garbage map bytes throw (the guest turns that into a clear error)");
+            Check(GameVersion.MismatchMessage("0.2.1", "0.2.0").Contains("YOUR GAME IS OUT OF DATE") && GameVersion.MismatchMessage("0.2.0", "0.2.1").Contains("HOST NEEDS TO RESTART")
+                && GameVersion.Compare("0.10.0", "0.9.0") > 0, "a version mismatch says which side has to update");
 
             Console.WriteLine("Movement");
             var m = Walk(lvl, new Vector3(13.5f, 0, 4), MathHelper.PiOver2, 1.3f);
@@ -142,14 +157,48 @@ namespace PineappleMadhouse
             var old = new ClientSession("Oldie", "127.0.0.1", 27999, "0.0.1");
             Pump(host, old, () => old.Error != null);
             Check(old.Error != null && old.Error.Contains("VERSION " + GameVersion.Current) && old.Error.Contains("0.0.1"), "a guest on another version is turned away and told why (" + old.Error + ")");
+            Check(host.ShowNotice && host.Notice.Contains("0.0.1"), "the host is told someone on another version tried to join (" + host.Notice + ")");
             old.Close();
             client.Close();
             Pump(host, null, () => host.Players.Count == 7);
             Check(host.Players.Count == 7, "guest leaving frees the slot");
             host.Close();
 
+            // The biggest map allowed, copied four ways, still reaches a guest whole.
+            var big = new MapData { Name = "BIG", Size = 60, Symmetry = Symmetry.Rotate4 };
+            for (int i = 0; i < MapData.MaxPieces; i++)
+                big.Pieces.Add(new Piece { Type = i % 50 == 0 ? PieceType.Spawn : PieceType.Box, Min = new Vector3(2 + i % 40, 0, 2 + i / 40 * 1.5f), Max = new Vector3(2.8f + i % 40, 1 + i % 3, 2.8f + i / 40 * 1.5f), Tile = Tiles.Brick });
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var bigHost = new HostSession("Host", 27998, true, 5, map: big);
+            long buildMs = sw.ElapsedMilliseconds;
+            var bigGuest = new ClientSession("Guest", "127.0.0.1", 27998);
+            Pump(bigHost, bigGuest, () => bigGuest.Ready || bigGuest.Error != null);
+            Check(bigGuest.Ready && bigGuest.Level.Boxes.Count == bigHost.Level.Boxes.Count && bigGuest.Level.Spawns.Count == bigHost.Level.Spawns.Count,
+                $"a guest receives the largest allowed map ({bigHost.Level.Boxes.Count} boxes, {big.Pack().Length / 1024} KB packed, built in {buildMs} ms) {bigGuest.Error}");
+            for (int i = 0; i < 6; i++) bigHost.AddBot();
+            sw.Restart(); for (int i = 0; i < 120; i++) bigHost.Update(1f / 120f);
+            Check(sw.ElapsedMilliseconds < 2000, $"the host keeps up with bots on the largest map (1 s of play with 6 bots in {sw.ElapsedMilliseconds} ms)");
+            bigGuest.Close(); bigHost.Close();
+
+            var lost = new ClientSession("Lost", "127.0.0.1", 27990);
+            for (int i = 0; i < 5 && lost.Error == null; i++) { lost.Update(2f); Thread.Sleep(5); }
+            Check(lost.Error == ClientSession.Unreachable, "joining an address with no game behind it says to check the address and the firewall");
+            lost.Close();
+
             Console.WriteLine(failures == 0 ? "ALL PASSED" : failures + " FAILED");
             return failures == 0 ? 0 : 1;
+        }
+
+        static byte[] Deflate(string text)
+        {
+            using (var ms = new System.IO.MemoryStream())
+            {
+                using (var z = new System.IO.Compression.DeflateStream(ms, System.IO.Compression.CompressionLevel.Optimal, true))
+                {
+                    var bytes = System.Text.Encoding.UTF8.GetBytes(text); z.Write(bytes, 0, bytes.Length);
+                }
+                return ms.ToArray();
+            }
         }
 
         static void Pump(Session a, Session b, Func<bool> done)
