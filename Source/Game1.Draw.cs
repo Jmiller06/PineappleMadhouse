@@ -312,6 +312,8 @@ namespace PineappleMadhouse
             if (Button(new Rectangle(x, y, w, h), "JOIN A GAME")) pending = StartJoin; y += 28 * u;
             if (Button(new Rectangle(x, y, w, h), "QUIT", new Color(90, 30, 50))) pending = Exit;
             if (menuError.Length > 0) TextC(menuError, 104 * u - 8 * u, 1, new Color(255, 120, 120));
+            else if (updater.Status.Length > 0) TextC(updater.Status, 104 * u - 8 * u, 1, new Color(120, 255, 140));
+            Text("V" + GameVersion.Current, 4 * u, VH - 10 * u, 1, new Color(255, 255, 255, 170));
             TextC("WASD MOVE - SPACE JUMP, AGAIN IN MID AIR, HOLD TO BUNNY HOP - SHIFT DASH", VH - 34 * u, 1, Color.White);
             TextC("CLICK FIRE - RIGHT CLICK ZOOM - R RELOAD - 1 2 OR Q SWAP - TAB SCORES - ESC MENU", VH - 22 * u, 1, Color.White);
         }

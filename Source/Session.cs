@@ -59,16 +59,26 @@ namespace PineappleMadhouse
         public override IList<Player> Players => Match.Players;
         public override bool Ended => Match.Ended;
 
-        public HostSession(string name, int port, bool networked = true, int seed = 0)
+        public readonly string Version;
+
+        public HostSession(string name, int port, bool networked = true, int seed = 0, string version = null)
         {
+            Version = version ?? GameVersion.Current;
             Match = new Match(Level, seed);
             LocalId = Match.AddPlayer(NetX.CleanName(name), false).Id;
             if (!networked) return;
             var l = new EventBasedNetListener();
             l.ConnectionRequestEvent += req =>
             {
+                // A host only lets in players on the same version, and tells the others which one it has.
+                string key = null, theirs = null;
+                try { key = req.Data.GetString(64); theirs = req.Data.GetString(32); } catch (Exception) { }
                 int humans = Match.Players.Count - Match.BotCount;
-                if (humans < Tuning.MaxPlayers) req.AcceptIfKey(NetX.Key); else req.Reject();
+                var no = new NetDataWriter();
+                if (key != NetX.Key) req.Reject();
+                else if (theirs != Version) { no.Put((byte)2); no.Put(Version); req.Reject(no); }
+                else if (humans >= Tuning.MaxPlayers) { no.Put((byte)1); req.Reject(no); }
+                else req.Accept();
             };
             l.PeerDisconnectedEvent += (peer, info) => { if (peer.Tag is Player p) Match.RemovePlayer(p); };
             l.NetworkReceiveEvent += (peer, r, ch, dm) => { try { Receive(peer, r); } catch (Exception) { peer.Disconnect(); } };
@@ -179,8 +189,9 @@ namespace PineappleMadhouse
         public override bool Ended => ended;
         public bool Ready => LocalId >= 0 && Local != null;
 
-        public ClientSession(string name, string address, int port)
+        public ClientSession(string name, string address, int port, string version = null)
         {
+            version = version ?? GameVersion.Current;
             this.name = NetX.CleanName(name);
             var l = new EventBasedNetListener();
             l.PeerConnectedEvent += peer =>
@@ -191,7 +202,19 @@ namespace PineappleMadhouse
             };
             l.PeerDisconnectedEvent += (peer, info) =>
             {
-                Error = info.Reason == DisconnectReason.ConnectionRejected ? "THE GAME IS FULL"
+                string refusal = null;
+                try
+                {
+                    if (info.Reason == DisconnectReason.ConnectionRejected && info.AdditionalData != null && info.AdditionalData.AvailableBytes > 0)
+                    {
+                        byte why = info.AdditionalData.GetByte();
+                        refusal = why == 2 ? "THE HOST IS ON VERSION " + info.AdditionalData.GetString(32) + ", YOU ARE ON " + version + ". UPDATE BOTH AND TRY AGAIN."
+                                : "THE GAME IS FULL";
+                    }
+                }
+                catch (Exception) { }
+                Error = refusal != null ? refusal
+                      : info.Reason == DisconnectReason.ConnectionRejected ? "THE HOST TURNED YOU AWAY"
                       : info.Reason == DisconnectReason.ConnectionFailed ? "COULD NOT REACH THE HOST"
                       : info.Reason == DisconnectReason.RemoteConnectionClose ? "THE HOST CLOSED THE GAME"
                       : "LOST CONNECTION (" + info.Reason.ToString().ToUpperInvariant() + ")";
@@ -201,7 +224,8 @@ namespace PineappleMadhouse
             try
             {
                 if (!net.Start()) { Error = "COULD NOT OPEN A SOCKET"; return; }
-                net.Connect(address.Trim(), port, NetX.Key);
+                var hello = new NetDataWriter(); hello.Put(NetX.Key); hello.Put(version);
+                net.Connect(address.Trim(), port, hello);
             }
             catch (Exception) { Error = "THAT ADDRESS DOES NOT LOOK RIGHT"; }
         }

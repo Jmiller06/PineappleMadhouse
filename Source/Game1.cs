@@ -28,6 +28,8 @@ namespace PineappleMadhouse
         VertexBuffer levelVb; int levelTris;
         readonly Batcher batch = new Batcher();
         Sfx sfx;
+        readonly Updater updater = new Updater();
+        readonly bool noUpdate;
         Level menuLevel;
 
         Screen screen = Screen.Menu;
@@ -76,6 +78,7 @@ namespace PineappleMadhouse
                 if (d + 3 < args.Length) int.TryParse(args[d + 3], out demoFrames);
                 IsFixedTimeStep = true;
             }
+            noUpdate = demoPath != null || Array.IndexOf(args, "--no-update") >= 0;
             nameText = NetX.CleanName(Environment.UserName);
         }
 
@@ -91,6 +94,7 @@ namespace PineappleMadhouse
             menuLevel = new Level();
             BuildLevelMesh(menuLevel);
             Window.TextInput += OnTextInput;
+            if (!noUpdate) updater.Start();
             if (demoPath != null && demoMode != "menu")
             {
                 StartHost(false);
@@ -159,6 +163,8 @@ namespace PineappleMadhouse
             {
                 case Screen.Menu:
                     IsMouseVisible = true;
+                    // Only restart into an update from the menu, never out from under a game.
+                    if (updater.ReadyToRestart) updater.ApplyAndRestart();
                     break;
                 case Screen.Connecting:
                     IsMouseVisible = true;

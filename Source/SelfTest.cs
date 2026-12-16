@@ -112,6 +112,10 @@ namespace PineappleMadhouse
                 Pump(host, client, () => client.Ended);
                 Check(client.Ended, "end game reaches the guest");
             }
+            var old = new ClientSession("Oldie", "127.0.0.1", 27999, "0.0.1");
+            Pump(host, old, () => old.Error != null);
+            Check(old.Error != null && old.Error.Contains("VERSION " + GameVersion.Current) && old.Error.Contains("0.0.1"), "a guest on another version is turned away and told why (" + old.Error + ")");
+            old.Close();
             client.Close();
             Pump(host, null, () => host.Players.Count == 7);
             Check(host.Players.Count == 7, "guest leaving frees the slot");
