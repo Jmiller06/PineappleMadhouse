@@ -54,9 +54,10 @@ namespace PineappleMadhouse
             ml = new Level(one);
             Check(ml.Ramps.Count == 2 && ml.Ramps[1].MinX == -8 && ml.Ramps[1].MinZ == -6 && ml.Ramps[1].Dir == 2, "two-way rotation puts the copy diagonally opposite");
             Check(ml.Spawns.Count == 1, "a map with no spawns still gets one so a match can start");
-            Check(lvl.Pickups.Count == 2 && lvl.Pickups[0].Pos == Vector3.Zero && lvl.Pickups[0].Kind == Tuning.PickupSmg
+            Check(lvl.Pickups.Count == 3 && lvl.Pickups[0].Pos == Vector3.Zero && lvl.Pickups[0].Kind == Tuning.PickupSmg
                 && lvl.Pickups[1].Pos == new Vector3(0, 3, 0) && lvl.Pickups[1].Kind == Tuning.PickupBoots
-                && back.Pieces.FindAll(p => p.Type == PieceType.Pickup).Count == 2, "the built-in map has an SMG under the platform and rocket boots on top, and they save and load");
+                && lvl.Pickups[2].Kind == Tuning.PickupRocket && lvl.Pickups[2].Pos.Y > 10
+                && back.Pieces.FindAll(p => p.Type == PieceType.Pickup).Count == 3, "the built-in map has an SMG under the platform, rocket boots on top and a rocket launcher up high, and they save and load");
             Check(MapData.FromJson("{\"pieces\":[{\"type\":\"pickup\",\"kind\":\"smg\",\"pos\":[3,0,3]},{\"type\":\"pickup\",\"kind\":\"railgun\",\"pos\":[0,0,0]}]}").Pieces.Count == 1,
                 "a pickup this version does not know is skipped");
             Check(MapData.FromJson("{\"pieces\":[{\"type\":\"wat\"},{\"type\":\"box\",\"min\":[0,0,0],\"max\":[1,1,1],\"tile\":\"nope\"},7]}").Pieces.Count == 1, "unknown pieces in a map file are skipped, not fatal");
@@ -129,6 +130,37 @@ namespace PineappleMadhouse
                 a.SmgAmmo = 50; v.Pos = new Vector3(0, 0, 10);
                 for (int i = 0; i < 3; i++) { pm.Tick(Tuning.ReloadTime); pm.HandleShot(v, v.EyePos, a.Pos + new Vector3(0, 1.2f, 0), a.Id, HitZone.Chest); }
                 Check(!a.Alive && a.SmgAmmo == 0, "dying drops the SMG");
+            }
+
+            Console.WriteLine("Rocket launcher");
+            {
+                var pm = Duel(out Player a, out Player v);
+                Player Fly(Match mt, Player shooter, Vector3 at)
+                {
+                    mt.Tick(Tuning.RocketInterval);
+                    bool fired = mt.FireRocket(shooter, shooter.EyePos, at - shooter.EyePos);
+                    for (int i = 0; i < 240 && mt.Rockets.Count > 0; i++) mt.Tick(1f / 120f);
+                    return fired ? shooter : null;
+                }
+                Check(!pm.FireRocket(a, a.EyePos, -Vector3.UnitZ), "no rockets without picking up the launcher");
+                a.RocketAmmo = Tuning.Rockets;
+                pm.Events.Clear();
+                Fly(pm, a, v.Pos + new Vector3(0, 1.1f, 0));
+                var kill = pm.Events.Find(e => e.Type == EvType.Kill);
+                Check(!v.Alive && kill.Kind == (byte)KillKind.Rocket && pm.Events.Exists(e => e.Type == EvType.Explode), "a direct rocket hit kills outright and explodes");
+                pm.Tick(Tuning.RespawnTime + 0.1f); v.Pos = new Vector3(0, 0, 4); v.Health = 100;
+                Fly(pm, a, new Vector3(1.5f, 0, 5));
+                int expect = Tuning.BlastDamage(Vector3.Distance(new Vector3(1.5f, 0, 5), new Vector3(0, 1.1f, 4)));
+                Check(v.Alive && v.Health < 100 && Math.Abs(100 - v.Health - expect) <= 6 && a.Health == 100, $"a near miss does splash damage ({100 - v.Health}, about {expect} expected), and none to the shooter");
+                v.Health = 100; v.Pos = new Vector3(0, 0, -10);
+                Fly(pm, a, a.Pos + new Vector3(0.5f, 0, -1));
+                Check(a.Health == 100 && a.RocketAmmo == 0, "your own rocket at your feet doesn't hurt you; the launcher holds 3 rockets");
+                Check(Fly(pm, a, v.Pos) == null, "a fourth rocket isn't fired");
+                Check(Tuning.BlastKick(new Vector3(0, 0, 0), new Vector3(1, 0, 0)).Y > 3 && Tuning.BlastKick(Vector3.Zero, new Vector3(10, 0, 0)) == Vector3.Zero, "the blast shoves players near it up and away, and nobody far off");
+                v.RocketAmmo = 2; v.Pos = new Vector3(0, 0, 10); a.RocketAmmo = 1;
+                Fly(pm, a, v.Pos + new Vector3(0, 1.1f, 0));
+                var rd = pm.Drops.Find(d => d.Kind == Tuning.PickupRocket);
+                Check(!v.Alive && rd != null && rd.Ammo == 2, "a dropped launcher keeps its rockets");
             }
 
             Console.WriteLine("Rocket boots");
@@ -223,11 +255,12 @@ namespace PineappleMadhouse
             var match = new Match(lvl, 1234);
             for (int i = 0; i < 9; i++) match.AddBot();
             Check(match.Players.Count == 8, "bots stop at 8 players");
-            bool sane = true; int shots = 0, swings = 0, heads = 0, rifleKills = 0, smgShots = 0, grabs = 0, bootsGrabs = 0;
+            bool sane = true; int shots = 0, swings = 0, heads = 0, rifleKills = 0, smgShots = 0, grabs = 0, bootsGrabs = 0, rocketShots = 0, blasts = 0;
             for (int i = 0; i < 60 * 240; i++)
             {
                 match.Tick(1f / 60f);
-                foreach (var e in match.Events) { if (e.Type == EvType.Shot && e.Kind == (byte)Weapon.Smg) smgShots++; else if (e.Type == EvType.Shot) shots++; if (e.Type == EvType.Swing) swings++;
+                foreach (var e in match.Events) { if (e.Type == EvType.Shot && e.Kind == (byte)Weapon.Smg) smgShots++; else if (e.Type == EvType.Shot && e.Kind == (byte)Weapon.Rocket) rocketShots++; else if (e.Type == EvType.Shot) shots++;
+                    if (e.Type == EvType.Explode) blasts++; if (e.Type == EvType.Swing) swings++;
                     if (e.Type == EvType.Pickup) { if (e.Kind == Tuning.PickupBoots) bootsGrabs++; else grabs++; }
                     if (e.Type == EvType.Kill && e.Kind == (byte)KillKind.Headshot) { heads++; rifleKills++; }
                     if (e.Type == EvType.Kill && e.Kind == (byte)KillKind.Rifle) rifleKills++; }
@@ -241,6 +274,7 @@ namespace PineappleMadhouse
             float headShare = shots == 0 ? 0 : heads / (float)shots;
             Check(grabs > 0 && smgShots > 0, $"bots pick up the SMG and use it ({grabs} pickups, {smgShots} SMG shots)");
             Check(bootsGrabs > 0, $"bots pick up rocket boots ({bootsGrabs} times)");
+            Check(rocketShots > 0 && blasts >= rocketShots - 3, $"bots fly up for the rocket launcher and fire it ({rocketShots} rockets, {blasts} blasts)");
             Check(headShare < 0.1f, $"bots rarely headshot ({heads} headshots from {shots} shots, {headShare:P0}; 0.2.0 bots: 18%)");
             match.EndGame(); int before = shots; match.Tick(1); Check(match.Ended, "end game stops the match");
             match.Restart(); kills = 0; foreach (var p in match.Players) kills += p.Kills;

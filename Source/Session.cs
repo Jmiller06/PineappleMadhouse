@@ -46,6 +46,8 @@ namespace PineappleMadhouse
         public ulong PickupsUp = ulong.MaxValue;
         /// <summary>Items players dropped when they died.</summary>
         public List<Drop> Drops = new List<Drop>();
+        /// <summary>Rockets in flight.</summary>
+        public List<Rocket> Rockets = new List<Rocket>();
         protected void Say(string notice, float seconds) { Notice = notice; NoticeLeft = seconds; }
         public abstract bool IsHost { get; }
         public abstract IList<Player> Players { get; }
@@ -87,7 +89,7 @@ namespace PineappleMadhouse
             Level = new Level(map);
             packedMap = map.Pack();
             Match = new Match(Level, seed);
-            Drops = Match.Drops;
+            Drops = Match.Drops; Rockets = Match.Rockets;
             LocalId = Match.AddPlayer(NetX.CleanName(name), false).Id;
             if (!networked) return;
             var l = new EventBasedNetListener();
@@ -142,14 +144,15 @@ namespace PineappleMadhouse
                     byte seq = r.GetByte(); Vector3 pos = r.GetV3(); float yaw = r.GetFloat(), pitch = r.GetFloat(); byte wpn = r.GetByte(); byte bits = r.GetByte();
                     if (seq != p.SpawnSeq || !p.Alive || !NetX.Finite(pos) || !float.IsFinite(yaw) || !float.IsFinite(pitch)) break;
                     p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch;
-                    p.Weapon = wpn == 1 ? Weapon.Shillelagh : wpn == 2 && p.SmgAmmo > 0 ? Weapon.Smg : Weapon.Rifle;
+                    p.Weapon = wpn == 1 ? Weapon.Shillelagh : wpn == 2 && p.SmgAmmo > 0 ? Weapon.Smg : wpn == 3 && p.RocketAmmo > 0 ? Weapon.Rocket : Weapon.Rifle;
                     p.Thrust = (bits & 1) != 0 && p.Boots;
                     break;
                 }
                 case Msg.Fire:
                 {
                     Vector3 from = r.GetV3(), to = r.GetV3(); int victim = r.GetSByte(); HitZone zone = (HitZone)r.GetByte();
-                    Weapon wpn = r.GetByte() == (byte)Weapon.Smg ? Weapon.Smg : Weapon.Rifle;
+                    byte wb = r.GetByte();
+                    Weapon wpn = wb == (byte)Weapon.Smg ? Weapon.Smg : wb == (byte)Weapon.Rocket ? Weapon.Rocket : Weapon.Rifle;
                     if (NetX.Finite(from) && NetX.Finite(to) && zone <= HitZone.Limb) Match.HandleShot(p, from, to, victim, zone, wpn);
                     break;
                 }
@@ -188,6 +191,8 @@ namespace PineappleMadhouse
                 w.Put(PickupsUp);
                 w.Put((byte)Match.Drops.Count);
                 foreach (var d in Match.Drops) { w.Put((byte)d.Kind); w.Put(d.Pos); w.Put(d.TimeLeft); }
+                w.Put((byte)Math.Min(255, Match.Rockets.Count));
+                for (int i = 0; i < Match.Rockets.Count && i < 255; i++) { w.Put(Match.Rockets[i].Pos); w.Put(Match.Rockets[i].Vel); }
                 net.SendToAll(w, DeliveryMethod.Sequenced);
             }
         }
@@ -312,7 +317,7 @@ namespace PineappleMadhouse
                         else
                         {
                             if (seq != p.SpawnSeq) p.RenderPos = pos;
-                            p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = (Weapon)Math.Min(2, (flags >> 2) & 3);
+                            p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = (Weapon)((flags >> 2) & 3);
                             p.Boots = (flags & 16) != 0; p.Thrust = (flags & 32) != 0;
                         }
                         p.SpawnSeq = seq;
@@ -322,6 +327,9 @@ namespace PineappleMadhouse
                     int drops = r.GetByte();
                     Drops.Clear();
                     for (int i = 0; i < drops; i++) Drops.Add(new Drop { Kind = r.GetByte(), Pos = r.GetV3(), TimeLeft = r.GetFloat() });
+                    int rockets = r.GetByte();
+                    Rockets.Clear();
+                    for (int i = 0; i < rockets; i++) Rockets.Add(new Rocket { Pos = r.GetV3(), Vel = r.GetV3(), Life = 1 });
                     break;
                 }
             }
@@ -330,6 +338,8 @@ namespace PineappleMadhouse
         public override void Update(float dt)
         {
             net.PollEvents();
+            // Fly rockets on between snapshots so they move smoothly.
+            foreach (var rk in Rockets) rk.Pos += rk.Vel * dt;
             // Reaching the host gets 8 seconds. Once it lets us in, a big map over a slow link gets longer.
             if (!Ready && Error == null)
             {

@@ -50,6 +50,9 @@ namespace PineappleMadhouse
         bool hasSmg;
         int smgMag, smgSpare;
         float smgCd, smgReloadT, bloom, muzzleFlash, rocketSnd;
+        // The rocket launcher, once picked up: rockets left and the wait until the tube is loaded again.
+        int rockets;
+        float tubeT;
         string deathText = "", bannerText = "";
 
         readonly List<Particle> particles = new List<Particle>();
@@ -64,7 +67,7 @@ namespace PineappleMadhouse
         string nameText = "PLAYER", addrText = "127.0.0.1", menuError = "";
         int focus;
 
-        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup|boots|rocket|drops] [frames]: renders a frame to a file and exits. Used for testing.
+        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup|boots|rocket|drops|blast|launcher] [frames]: renders a frame to a file and exits. Used for testing.
         readonly string demoPath, demoMode = "game";
         readonly int demoFrames = 240;
         int frame;
@@ -119,7 +122,7 @@ namespace PineappleMadhouse
                     m.Drops.Add(new Drop { Kind = Tuning.PickupSmg, Pos = new Vector3(-1.6f, 0, -1.2f), Ammo = 41 });
                     m.Drops.Add(new Drop { Kind = Tuning.PickupBoots, Pos = new Vector3(0.9f, 0, -2.4f), TimeLeft = 18 });
                 }
-                else if (demoMode != "pickup" && demoMode != "boots" && demoMode != "smg" && demoMode != "drops") for (int i = 0; i < 7; i++) session.AddBot();
+                else if (demoMode != "pickup" && demoMode != "boots" && demoMode != "smg" && demoMode != "drops" && demoMode != "blast" && demoMode != "launcher") for (int i = 0; i < 7; i++) session.AddBot();
             }
         }
 
@@ -251,7 +254,13 @@ namespace PineappleMadhouse
                 lastSeq = me.SpawnSeq;
                 mover.Reset(me.Pos); yaw = me.Yaw; pitch = 0;
                 weapon = Weapon.Rifle; loaded = true; reloadT = 0; swingT = 0; kick = 0;
-                hasSmg = false; smgMag = smgSpare = 0; smgReloadT = 0; bloom = 0;
+                hasSmg = false; smgMag = smgSpare = 0; smgReloadT = 0; bloom = 0; rockets = 0; tubeT = 0;
+                if (demoMode == "blast")
+                {
+                    // Screenshot: the launcher in hand, a moment after a rocket hits the floor down the tunnel.
+                    rockets = 2; weapon = Weapon.Rocket; me.RocketAmmo = 2;
+                    me.Pos = new Vector3(0, 0, 7); mover.Reset(me.Pos); yaw = 0; pitch = -0.14f;
+                }
                 if (demoMode == "smg")
                 {
                     // Screenshot of the SMG in hand, looking at the pickup in the middle.
@@ -293,6 +302,7 @@ namespace PineappleMadhouse
                 if (mover.Grounded) walk += mover.HorizSpeed * dt * 1.6f;
                 me.Pos = mover.Pos; me.Yaw = yaw; me.Pitch = pitch; me.Weapon = weapon;
             }
+            if (demoMode == "blast" && frame == demoFrames - 34 && rockets > 0) { pitch = -0.17f; FireRocket(me); pitch = -0.1f; }
             me.Thrust = me.Alive && !session.Ended && mover.Thrusting;
             if (me.Thrust)
             {
@@ -310,6 +320,7 @@ namespace PineappleMadhouse
             }
 
             while (session.Events.Count > 0) HandleEvent(session.Events.Dequeue(), me);
+            RocketTrails(dt);
 
             foreach (var p in session.Players)
             {
@@ -336,6 +347,7 @@ namespace PineappleMadhouse
             if (Pressed(Keys.D1)) want = Weapon.Rifle;
             if (Pressed(Keys.D2)) want = Weapon.Shillelagh;
             if (Pressed(Keys.D3) && hasSmg) want = Weapon.Smg;
+            if (Pressed(Keys.D4) && rockets > 0) want = Weapon.Rocket;
             int wheel = ms.ScrollWheelValue - pms.ScrollWheelValue;
             if (Pressed(Keys.Q) || wheel != 0) want = NextWeapon(weapon, wheel < 0 ? -1 : 1);
             if (want != weapon) { weapon = want; reloadT = 0; smgReloadT = 0; sfx.Play(sfx.Click); }
@@ -344,7 +356,9 @@ namespace PineappleMadhouse
             swingT = Math.Max(0, swingT - dt);
             bloom = Math.Max(0, bloom - dt * 0.3f);
             smgCd -= dt;
-            if (weapon == Weapon.Smg) UpdateSmg(me, dt);
+            tubeT = Math.Max(0, tubeT - dt);
+            if (weapon == Weapon.Rocket) { if (click && tubeT <= 0 && rockets > 0) FireRocket(me); }
+            else if (weapon == Weapon.Smg) UpdateSmg(me, dt);
             else if (weapon == Weapon.Rifle)
             {
                 if (reloadT > 0) { reloadT -= dt; if (reloadT <= 0) loaded = true; }
@@ -370,8 +384,47 @@ namespace PineappleMadhouse
         /// <summary>The next weapon along: rifle, shillelagh, then the SMG if you have one.</summary>
         Weapon NextWeapon(Weapon w, int step)
         {
-            int count = hasSmg ? 3 : 2;
-            return (Weapon)((((int)w + step) % count + count) % count);
+            var have = new List<Weapon> { Weapon.Rifle, Weapon.Shillelagh };
+            if (hasSmg) have.Add(Weapon.Smg);
+            if (rockets > 0) have.Add(Weapon.Rocket);
+            int i = Math.Max(0, have.IndexOf(w));
+            return have[((i + step) % have.Count + have.Count) % have.Count];
+        }
+
+        void FireRocket(Player me)
+        {
+            Vector3 eye = mover.Pos + new Vector3(0, Tuning.Eye, 0), dir = Tuning.Look(yaw, pitch);
+            // The host flies the rocket; we only say where from and which way.
+            session.Fire(eye, eye + dir, -1, HitZone.None, Weapon.Rocket);
+            rockets--; tubeT = Tuning.RocketInterval; kick = 1;
+            sfx.Play(sfx.Launch);
+            // Backblast: a puff of smoke behind you, out of your view.
+            Vector3 back = eye - dir * 1.4f + Tuning.Right(yaw) * 0.3f;
+            for (int i = 0; i < 8; i++)
+                particles.Add(new Particle { Pos = back, Vel = -dir * (2 + (float)rng.NextDouble() * 3) + new Vector3((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f) * 2,
+                    Life = 0.5f + (float)rng.NextDouble() * 0.4f, Size = 0.05f, Grav = -1, Grow = 0.15f, Color = new Color(190, 190, 190, 200) });
+            if (rockets == 0) { weapon = Weapon.Rifle; reloadT = 0; bannerText = "OUT OF ROCKETS"; bannerT = 1.5f; }
+        }
+
+        /// <summary>A fiery smoke trail behind every rocket in flight.</summary>
+        void RocketTrails(float dt)
+        {
+            Vector3 eye = mover.Pos + new Vector3(0, Tuning.Eye, 0);
+            foreach (var r in session.Rockets)
+            {
+                float sp = r.Vel.Length(); if (sp < 0.1f) continue;
+                Vector3 back = r.Pos - r.Vel / sp * 0.35f;
+                // No smoke right in your face as your own rocket leaves the tube.
+                if (Vector3.Distance(back, eye) < 3f) continue;
+                particles.Add(new Particle { Pos = back, Vel = -r.Vel * 0.1f + new Vector3((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f) * 0.6f,
+                    Life = 0.07f + (float)rng.NextDouble() * 0.06f, Size = 0.06f, Grav = 0, Color = rng.Next(2) == 0 ? new Color(255, 200, 60) : new Color(255, 110, 20) });
+                if (rng.NextDouble() < dt * 60)
+                {
+                    int g = 150 + rng.Next(60);
+                    particles.Add(new Particle { Pos = back, Vel = new Vector3((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() * 0.5f, (float)rng.NextDouble() - 0.5f) * 0.6f,
+                        Life = 0.9f + (float)rng.NextDouble() * 0.6f, Size = 0.06f, Grav = -0.6f, Grow = 0.12f, Color = new Color(g, g, g, 190) });
+                }
+            }
         }
 
         void UpdateSmg(Player me, float dt)
@@ -442,6 +495,7 @@ namespace PineappleMadhouse
             {
                 case EvType.Shot:
                     if (e.A == me.Id) break;
+                    if (e.Kind == (byte)Weapon.Rocket) { sfx.Play(sfx.Launch, Vol(e.P1) * 0.8f); break; }
                     if (e.Kind == (byte)Weapon.Smg)
                     {
                         tracers.Add(new Tracer { A = e.P1 - Vector3.Up * 0.15f, B = e.P2, Life = 0.1f });
@@ -453,11 +507,46 @@ namespace PineappleMadhouse
                     Burst(e.P2, 4, new Color(255, 230, 150), 3f);
                     sfx.Play(sfx.Shot, Vol(e.P1) * 0.8f, -0.1f);
                     break;
+                case EvType.Explode:
+                {
+                    // Fireball, sparks and a cloud of smoke, then the shove for anyone close (yourself included).
+                    for (int i = 0; i < 46; i++)
+                    {
+                        var v = new Vector3((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.3f, (float)rng.NextDouble() - 0.5f) * 14;
+                        Color c = rng.Next(3) == 0 ? new Color(255, 245, 160) : rng.Next(2) == 0 ? new Color(255, 150, 30) : new Color(255, 70, 20);
+                        particles.Add(new Particle { Pos = e.P1, Vel = v, Life = 0.2f + (float)rng.NextDouble() * 0.35f, Size = 0.12f + (float)rng.NextDouble() * 0.14f, Grav = 4, Grow = 0.2f, Color = c });
+                    }
+                    for (int i = 0; i < 18; i++)
+                    {
+                        int g = 90 + rng.Next(80);
+                        var v = new Vector3((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() * 0.8f, (float)rng.NextDouble() - 0.5f) * 5;
+                        particles.Add(new Particle { Pos = e.P1, Vel = v, Life = 1.0f + (float)rng.NextDouble() * 0.8f, Size = 0.12f, Grav = -0.8f, Grow = 0.3f, Color = new Color(g, g, g, 210) });
+                    }
+                    float dist = Vector3.Distance(e.P1, ear);
+                    sfx.Play(sfx.Boom, Vol(e.P1));
+                    kick = Math.Max(kick, MathHelper.Clamp(1 - dist / 12f, 0, 1));
+                    if (me.Alive && !session.Ended)
+                    {
+                        Vector3 push = Tuning.BlastKick(e.P1, mover.Pos);
+                        if (push.LengthSquared() > 0) { mover.Vel += push; if (push.Y > 1) mover.Grounded = false; }
+                    }
+                    break;
+                }
                 case EvType.Pickup:
                 {
                     bool bootsUp = e.Kind == Tuning.PickupBoots;
                     for (int i = 0; i < 24; i++) Burst(e.P1 + new Vector3(0, 1f, 0), 1, bootsUp ? new Color(80, 230, 90) : new Color(70, 140, 255), 4f);
-                    if (e.A == me.Id && bootsUp)
+                    if (e.A == me.Id && e.Kind == Tuning.PickupRocket)
+                    {
+                        int got = e.P2.X > 0 ? (int)e.P2.X : Tuning.Rockets;
+                        bool fresh = rockets == 0;
+                        rockets = Math.Min(Tuning.Rockets, rockets + got);
+                        if (fresh) { weapon = Weapon.Rocket; reloadT = 0; tubeT = 0; bannerText = "ROCKET LAUNCHER! " + rockets + (rockets == 1 ? " ROCKET" : " ROCKETS") + ", DIRECT HITS KILL"; }
+                        else bannerText = "ROCKETS: " + rockets;
+                        bannerT = 2;
+                        sfx.Play(sfx.Pickup, 1, -0.2f);
+                    }
+                    else if (e.A == me.Id && bootsUp)
                     {
                         mover.GiveBoots(e.P2.Y > 0 ? e.P2.Y : Tuning.BootsTime);
                         bannerText = "ROCKET BOOTS! HOLD SHIFT TO BOOST, HOLD SPACE IN THE AIR TO FLY"; bannerT = 2.5f;
@@ -496,7 +585,7 @@ namespace PineappleMadhouse
                 case EvType.Kill:
                 {
                     var kind = (KillKind)e.Kind;
-                    string verb = kind == KillKind.Headshot ? "DOMED" : kind == KillKind.Rifle ? "PERFORATED" : kind == KillKind.Smg ? "SPRAYED" : kind == KillKind.Backstab ? "BACK-BONKED" : "BONKED";
+                    string verb = kind == KillKind.Headshot ? "DOMED" : kind == KillKind.Rifle ? "PERFORATED" : kind == KillKind.Smg ? "SPRAYED" : kind == KillKind.Rocket ? "ROCKETED" : kind == KillKind.Splash ? "BLASTED" : kind == KillKind.Backstab ? "BACK-BONKED" : "BONKED";
                     string an = a?.Name ?? "SOMEONE", bn = b?.Name ?? "SOMEONE";
                     feed.Insert(0, new FeedLine { Text = an + " " + verb + " " + bn, Color = e.A == me.Id ? new Color(120, 255, 140) : e.B == me.Id ? new Color(255, 120, 120) : Color.White, Life = 6 });
                     if (feed.Count > 6) feed.RemoveAt(6);

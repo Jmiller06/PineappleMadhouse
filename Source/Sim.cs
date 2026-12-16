@@ -4,10 +4,10 @@ using Microsoft.Xna.Framework;
 
 namespace PineappleMadhouse
 {
-    public enum Weapon : byte { Rifle, Shillelagh, Smg }
+    public enum Weapon : byte { Rifle, Shillelagh, Smg, Rocket }
     public enum HitZone : byte { None, Head, Chest, Limb }
-    public enum KillKind : byte { Headshot, Rifle, Bonk, Backstab, Smg }
-    public enum EvType : byte { Shot, Swing, Hurt, Kill, Pickup }
+    public enum KillKind : byte { Headshot, Rifle, Bonk, Backstab, Smg, Rocket, Splash }
+    public enum EvType : byte { Shot, Swing, Hurt, Kill, Pickup, Explode }
 
     public struct GameEvent
     {
@@ -41,7 +41,25 @@ namespace PineappleMadhouse
         public const float BoostSpeed = 20f, FlyClimb = 9f, FlyAccel = 30f;
         // Pickups
         public const float PickupRespawn = 20f, PickupReach = 1.2f;
-        public const int PickupSmg = 0, PickupBoots = 1;
+        public const int PickupSmg = 0, PickupBoots = 1, PickupRocket = 2;
+        // Rocket launcher, from a pickup: 3 rockets. A direct hit kills; the blast hurts enemies nearby and shoves everyone.
+        public const int Rockets = 3;
+        public const float RocketInterval = 0.9f, RocketSpeed = 30f, RocketLife = 4f;
+        public const float BlastRadius = 4f, BlastPush = 13f;
+        public const int BlastMax = 85, BlastMin = 15;
+
+        /// <summary>Splash damage at a distance from the blast: 85 right next to it, down to 15 at the edge.</summary>
+        public static int BlastDamage(float dist) => dist >= BlastRadius ? 0 : (int)Math.Round(MathHelper.Lerp(BlastMax, BlastMin, dist / BlastRadius));
+
+        /// <summary>The shove a blast gives a player standing at feet: away from it and a bit upward, weaker further off.</summary>
+        public static Vector3 BlastKick(Vector3 blast, Vector3 feet)
+        {
+            Vector3 d = feet + new Vector3(0, 0.9f, 0) - blast; float dist = d.Length();
+            if (dist >= BlastRadius) return Vector3.Zero;
+            Vector3 dir = dist < 0.05f ? Vector3.Up : d / dist;
+            dir.Y = Math.Max(dir.Y, 0) + 0.45f; dir.Normalize();
+            return dir * BlastPush * (1 - dist / BlastRadius);
+        }
 
         public static int SmgDamage(HitZone z) => z == HitZone.Head ? SmgHead : z == HitZone.Chest ? SmgChest : z == HitZone.Limb ? SmgLimb : 0;
 
@@ -62,6 +80,12 @@ namespace PineappleMadhouse
         public int Kind; public Vector3 Pos; public int Ammo; public float TimeLeft;
     }
 
+    /// <summary>A rocket in flight. The host flies it; guests get its position in each snapshot.</summary>
+    public class Rocket
+    {
+        public int Owner; public Vector3 Pos, Vel; public float Life;
+    }
+
     public class Player
     {
         public int Id; public string Name = "?"; public bool IsBot;
@@ -70,6 +94,8 @@ namespace PineappleMadhouse
         public int Kills, Deaths; public byte SpawnSeq;
         /// <summary>Host only: rounds left in a picked-up SMG, magazine and spares together. 0 means no SMG.</summary>
         public int SmgAmmo;
+        /// <summary>Host only: rockets left in a picked-up launcher. 0 means no launcher.</summary>
+        public int RocketAmmo;
         /// <summary>Host only: seconds of rocket boots left.</summary>
         public float BootsLeft;
         /// <summary>Wearing rocket boots, and firing them right now. Sent to everyone so the boots and flames show.</summary>
@@ -77,7 +103,7 @@ namespace PineappleMadhouse
         // Presentation only
         public Vector3 RenderPos; public float RenderYaw, WalkPhase, SwingAnim, ThrustSnd; public bool Seen;
         // Host only
-        public float RespawnTimer, LastShot = -10, LastSwing = -10, LastSmgShot = -10;
+        public float RespawnTimer, LastShot = -10, LastSwing = -10, LastSmgShot = -10, LastRocket = -10;
         public Mover Mover; public BotBrain Brain; public object Peer;
 
         public Vector3 EyePos => Pos + new Vector3(0, Tuning.Eye, 0);
@@ -319,6 +345,7 @@ namespace PineappleMadhouse
         public readonly Random Rng;
         /// <summary>Items dropped by players who died holding them.</summary>
         public readonly List<Drop> Drops = new List<Drop>();
+        public readonly List<Rocket> Rockets = new List<Rocket>();
         /// <summary>The most dropped items on the floor at once; the oldest goes first.</summary>
         public const int MaxDrops = 24;
         /// <summary>Seconds until each of the level's pickups comes back. 0 means it is there to grab.</summary>
@@ -379,7 +406,7 @@ namespace PineappleMadhouse
                 if (score > bestScore) { bestScore = score; best = s; }
             }
             p.Pos = best.Pos; p.Yaw = best.Yaw; p.Pitch = 0; p.Health = 100; p.Alive = true; p.SpawnSeq++;
-            p.Weapon = Weapon.Rifle; p.SmgAmmo = 0; p.BootsLeft = 0; p.Boots = p.Thrust = false;
+            p.Weapon = Weapon.Rifle; p.SmgAmmo = 0; p.RocketAmmo = 0; p.BootsLeft = 0; p.Boots = p.Thrust = false;
             p.Mover?.Reset(p.Pos);
             p.Brain?.OnSpawn();
         }
@@ -389,6 +416,7 @@ namespace PineappleMadhouse
             Time += dt;
             if (Ended) return;
             for (int i = 0; i < PickupTimer.Length; i++) if (PickupTimer[i] > 0) PickupTimer[i] = Math.Max(0, PickupTimer[i] - dt);
+            UpdateRockets(dt);
             for (int i = Drops.Count - 1; i >= 0; i--)
             {
                 if (Drops[i].Kind != Tuning.PickupBoots) continue;
@@ -432,7 +460,8 @@ namespace PineappleMadhouse
             {
                 if (PickupTimer[i] > 0 || !InReach(p.Pos, Level.Pickups[i].Pos)) continue;
                 PickupTimer[i] = Tuning.PickupRespawn;
-                Grant(p, Level.Pickups[i].Kind, Level.Pickups[i].Pos, i, Tuning.SmgMag + Tuning.SmgSpare, Tuning.BootsTime);
+                int kind = Level.Pickups[i].Kind;
+                Grant(p, kind, Level.Pickups[i].Pos, i, kind == Tuning.PickupRocket ? Tuning.Rockets : Tuning.SmgMag + Tuning.SmgSpare, Tuning.BootsTime);
             }
             for (int i = Drops.Count - 1; i >= 0; i--)
             {
@@ -454,6 +483,10 @@ namespace PineappleMadhouse
                 p.BootsLeft = Math.Max(p.BootsLeft, seconds); p.Boots = true;
                 p.Mover?.GiveBoots(p.BootsLeft);
             }
+            else if (kind == Tuning.PickupRocket)
+            {
+                p.RocketAmmo = Math.Min(Tuning.Rockets, p.RocketAmmo + ammo);
+            }
             else
             {
                 p.SmgAmmo = Math.Min(Tuning.SmgMag + Tuning.SmgSpare, p.SmgAmmo + ammo);
@@ -468,9 +501,16 @@ namespace PineappleMadhouse
         /// </summary>
         void DropItems(Player v)
         {
-            Vector3 side = Tuning.Right(v.Yaw) * 0.9f;
-            if (v.SmgAmmo > 0) AddDrop(Tuning.PickupSmg, v.Pos + (v.BootsLeft > 0 ? side : Vector3.Zero), v.SmgAmmo, 0);
-            if (v.BootsLeft > 0.1f) AddDrop(Tuning.PickupBoots, v.Pos - (v.SmgAmmo > 0 ? side : Vector3.Zero), 0, v.BootsLeft);
+            // Spread several drops around where they fell, far enough apart to grab one at a time.
+            var items = new List<(int kind, int ammo, float secs)>();
+            if (v.SmgAmmo > 0) items.Add((Tuning.PickupSmg, v.SmgAmmo, 0));
+            if (v.RocketAmmo > 0) items.Add((Tuning.PickupRocket, v.RocketAmmo, 0));
+            if (v.BootsLeft > 0.1f) items.Add((Tuning.PickupBoots, 0, v.BootsLeft));
+            for (int i = 0; i < items.Count; i++)
+            {
+                Vector3 off = items.Count == 1 ? Vector3.Zero : Tuning.Forward(v.Yaw + i * MathHelper.TwoPi / items.Count) * (items.Count == 2 ? 0.9f : 1.1f);
+                AddDrop(items[i].kind, v.Pos + off, items[i].ammo, items[i].secs);
+            }
         }
 
         void AddDrop(int kind, Vector3 at, int ammo, float seconds)
@@ -485,6 +525,7 @@ namespace PineappleMadhouse
         public void HandleShot(Player shooter, Vector3 from, Vector3 to, int victimId, HitZone zone, Weapon weapon = Weapon.Rifle)
         {
             if (Ended || shooter == null || !shooter.Alive) return;
+            if (weapon == Weapon.Rocket) { FireRocket(shooter, from, to - from); return; }
             bool smg = weapon == Weapon.Smg;
             if (smg)
             {
@@ -521,13 +562,72 @@ namespace PineappleMadhouse
             Damage(v, attacker, back ? Tuning.BackBonkDamage : Tuning.BonkDamage, back ? KillKind.Backstab : KillKind.Bonk);
         }
 
+        /// <summary>Launches a rocket from the shooter's eye along dir, if they have one and the tube has had time to reload.</summary>
+        public bool FireRocket(Player shooter, Vector3 from, Vector3 dir)
+        {
+            if (Ended || shooter == null || !shooter.Alive || shooter.RocketAmmo <= 0) return false;
+            if (Time - shooter.LastRocket < Tuning.RocketInterval * 0.7f) return false;
+            if (dir.LengthSquared() < 1e-6f || !NetX.Finite(dir)) return false;
+            // The rocket starts at the shooter's eye, wherever the guest says it is (within reason).
+            if (Vector3.Distance(from, shooter.EyePos) > 3f) from = shooter.EyePos;
+            dir.Normalize();
+            shooter.RocketAmmo--; shooter.LastRocket = Time;
+            Rockets.Add(new Rocket { Owner = shooter.Id, Pos = from + dir * 0.6f, Vel = dir * Tuning.RocketSpeed, Life = Tuning.RocketLife });
+            Events.Add(new GameEvent { Type = EvType.Shot, A = shooter.Id, Kind = (byte)Weapon.Rocket, P1 = from, P2 = from + dir });
+            return true;
+        }
+
+        void UpdateRockets(float dt)
+        {
+            for (int i = Rockets.Count - 1; i >= 0; i--)
+            {
+                Rocket r = Rockets[i];
+                r.Life -= dt;
+                float step = r.Vel.Length() * dt;
+                Vector3 dir = r.Vel / r.Vel.Length();
+                // Whatever it meets first along this step: a player (not the one who fired it) or the level.
+                float hitT = step; Player direct = null;
+                if (Level.Raycast(r.Pos, dir, step, out float tw)) hitT = tw;
+                foreach (var p in Players)
+                {
+                    if (!p.Alive || p.Id == r.Owner) continue;
+                    if (Hitbox.RayTest(p.Pos, r.Pos, dir, out float tp) != HitZone.None && tp <= hitT) { hitT = tp; direct = p; }
+                }
+                bool hit = direct != null || hitT < step;
+                if (!hit && r.Life > 0 && Math.Abs(r.Pos.X) < Level.Half + 30 && Math.Abs(r.Pos.Z) < Level.Half + 30) { r.Pos += r.Vel * dt; continue; }
+                Rockets.RemoveAt(i);
+                Explode(r.Pos + dir * Math.Max(0, hitT - 0.05f), Find(r.Owner), direct);
+            }
+        }
+
+        /// <summary>
+        /// A rocket goes off: whoever it hit directly dies, other enemies in the blast take splash damage if the blast can
+        /// reach them, and bots get shoved (players shove themselves when they hear the event).
+        /// </summary>
+        void Explode(Vector3 at, Player owner, Player direct)
+        {
+            Events.Add(new GameEvent { Type = EvType.Explode, A = owner?.Id ?? -1, P1 = at });
+            if (Ended) return;
+            foreach (var p in Players.ToArray())
+            {
+                if (!p.Alive) continue;
+                if (p.IsBot) p.Mover.Vel += Tuning.BlastKick(at, p.Pos);
+                if (owner == null || p == owner) continue;
+                if (p == direct) { Damage(p, owner, 200, KillKind.Rocket); continue; }
+                Vector3 chest = p.Pos + new Vector3(0, 1.1f, 0);
+                float dist = Vector3.Distance(at, chest);
+                if (dist >= Tuning.BlastRadius || !Level.LineOfSight(at + Vector3.Normalize(chest - at) * 0.1f, chest)) continue;
+                Damage(p, owner, Tuning.BlastDamage(dist), KillKind.Splash);
+            }
+        }
+
         void Damage(Player v, Player attacker, int amount, KillKind kind)
         {
             v.Health = Math.Max(0, v.Health - amount);
             Events.Add(new GameEvent { Type = EvType.Hurt, A = v.Id, B = attacker.Id, Kind = (byte)Math.Min(255, amount), P1 = v.Pos });
             if (v.Health > 0) return;
             DropItems(v);
-            v.Alive = false; v.SmgAmmo = 0; v.BootsLeft = 0; v.Boots = v.Thrust = false; v.Deaths++; v.RespawnTimer = Tuning.RespawnTime; attacker.Kills++;
+            v.Alive = false; v.SmgAmmo = 0; v.RocketAmmo = 0; v.BootsLeft = 0; v.Boots = v.Thrust = false; v.Deaths++; v.RespawnTimer = Tuning.RespawnTime; attacker.Kills++;
             Events.Add(new GameEvent { Type = EvType.Kill, A = attacker.Id, B = v.Id, Kind = (byte)kind, P1 = v.Pos });
         }
 
@@ -538,7 +638,7 @@ namespace PineappleMadhouse
             Ended = false;
             foreach (var p in Players) { p.Kills = 0; p.Deaths = 0; p.Alive = false; }
             Array.Clear(PickupTimer, 0, PickupTimer.Length);
-            Drops.Clear();
+            Drops.Clear(); Rockets.Clear();
             foreach (var p in Players) Spawn(p);
         }
     }
@@ -589,14 +689,15 @@ namespace PineappleMadhouse
         {
             where = Vector3.Zero;
             Vector3 pick = Vector3.Zero;
-            bool wantSmg = me.SmgAmmo < Tuning.SmgMag * 2, wantBoots = me.BootsLeft < 8;
-            if (!wantSmg && !wantBoots) return false;
+            bool wantSmg = me.SmgAmmo < Tuning.SmgMag * 2, wantBoots = me.BootsLeft < 8, wantRocket = me.RocketAmmo == 0;
+            if (!wantSmg && !wantBoots && !wantRocket) return false;
             float bestCost = 45f;
             bool found = false;
             void Consider(int kind, Vector3 at, float lasts)
             {
-                if (kind == Tuning.PickupBoots ? !wantBoots : !wantSmg) return;
+                if (kind == Tuning.PickupBoots ? !wantBoots : kind == Tuning.PickupRocket ? !wantRocket : !wantSmg) return;
                 Vector3 d = at - me.Pos;
+                if (!Reachable(m.Level, me, at)) return;
                 float cost = (float)Math.Sqrt(d.X * d.X + d.Z * d.Z) + Math.Max(0, d.Y) * 3;
                 if (cost / 7f > lasts) return; // dropped boots that will be gone before we get there
                 if (cost < bestCost) { bestCost = cost; pick = at; found = true; }
@@ -658,6 +759,14 @@ namespace PineappleMadhouse
                 }
             }
             return Around(lvl, from, to);
+        }
+
+        /// <summary>Somewhere this bot can get to: on its level or below, up a ramp, or anywhere if it can fly.</summary>
+        static bool Reachable(Level lvl, Player me, Vector3 at)
+        {
+            if (at.Y - me.Pos.Y <= 1.2f || (me.Mover != null && me.Mover.Boots > 0 && me.Mover.Fuel > 1f)) return true;
+            foreach (var r in lvl.Ramps) if (Math.Abs(r.TopY - at.Y) < 0.7f) return true;
+            return false;
         }
 
         /// <summary>Nothing overhead for this many metres, so a flight straight up gets there.</summary>
@@ -787,7 +896,9 @@ namespace PineappleMadhouse
             if (target == null) targetId = -1;
             else if (target.Id != targetId) { targetId = target.Id; aimTime = 0; NextShot(SpotMin, SpotMax); targetLast = target.Pos; }
             float targetSpeed = 0;
-            if (target != null && dt > 0) { targetSpeed = Vector3.Distance(target.Pos, targetLast) / dt; targetLast = target.Pos; }
+            Vector3 targetVel = Vector3.Zero;
+            if (target != null && dt > 0) { targetVel = (target.Pos - targetLast) / dt; targetSpeed = targetVel.Length(); targetLast = target.Pos; }
+            if (targetSpeed > 40f) targetVel = Vector3.Zero; // a respawn, not a run
 
             Vector3 moveDir = wander - me.Pos; moveDir.Y = 0;
             float wantYaw = Tuning.YawTo(moveDir);
@@ -807,6 +918,26 @@ namespace PineappleMadhouse
                     {
                         swingCd = R(0.7f, 1.1f);
                         m.HandleSwing(me, rng.NextDouble() < 0.8 ? target.Id : -1);
+                    }
+                }
+                else if (me.RocketAmmo > 0 && best < 45f)
+                {
+                    // Rocket: lead the target and aim at its feet, so a miss still catches it in the blast.
+                    me.Weapon = Weapon.Rocket;
+                    aimTime += dt;
+                    if (aimTime > reaction && err < 0.15f && m.Time - me.LastRocket > Tuning.RocketInterval)
+                    {
+                        float travel = best / Tuning.RocketSpeed;
+                        Vector3 lead = target.Pos + new Vector3(targetVel.X, 0, targetVel.Z) * travel * R(0.6f, 1.1f);
+                        Vector3 aim = lead + new Vector3(0, 0.25f, 0) - eye;
+                        if (m.Level.LineOfSight(eye, lead + new Vector3(0, 0.25f, 0)))
+                        {
+                            aim.Normalize();
+                            float spread = 0.02f;
+                            aim += new Vector3(R(-spread, spread), R(-spread, spread) * 0.5f, R(-spread, spread));
+                            m.FireRocket(me, eye, aim);
+                        }
+                        aimTime = 0; NextShot(0.9f, 1.6f);
                     }
                 }
                 else if (me.SmgAmmo > 0 && best < 28f)

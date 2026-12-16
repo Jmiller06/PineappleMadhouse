@@ -308,7 +308,7 @@ namespace PineappleMadhouse
     /// <summary>Synthesised sound effects. Silently does nothing if there is no audio device.</summary>
     public class Sfx
     {
-        public SoundEffect Shot, Reload, Bonk, Swing, Hit, Kill, Hurt, Jump, Pad, Dash, Death, Click, SmgShot, SmgReload, Pickup, Rocket;
+        public SoundEffect Shot, Reload, Bonk, Swing, Hit, Kill, Hurt, Jump, Pad, Dash, Death, Click, SmgShot, SmgReload, Pickup, Rocket, Launch, Boom;
         bool ok;
         /// <summary>The volume sliders. Every sound is scaled by Master and by the slider for its kind.</summary>
         public Settings Settings = new Settings();
@@ -341,8 +341,12 @@ namespace PineappleMadhouse
                 // A rumbling roar, played back to back while the boots fire.
                 float rl = 0;
                 Rocket = Make(0.3f, t => { rl += (noise() - rl) * 0.18f; float env = Math.Min(1, t / 0.03f) * Math.Min(1, (0.3f - t) / 0.06f); return (rl * 1.6f + noise() * 0.15f) * env * 0.7f; });
+                // Launch: a thump and a hiss. Boom: a deep crack that rolls off.
+                float ll = 0, bl = 0;
+                Launch = Make(0.5f, t => { ll += (noise() - ll) * 0.3f; return ((float)Math.Sin(t * 2 * Math.PI * 70 * Math.Exp(-t * 6)) * (float)Math.Exp(-t * 18) + ll * (float)Math.Exp(-t * 4) * 0.9f) * 0.8f; });
+                Boom = Make(1.1f, t => { bl += (noise() - bl) * (0.04f + 0.3f * (float)Math.Exp(-t * 20)); return (bl * 3.2f * (float)Math.Exp(-t * 3.5f) + (float)Math.Sin(t * 2 * Math.PI * 45) * (float)Math.Exp(-t * 6) * 0.6f); });
                 Click = Make(0.04f, t => (float)Math.Sin(t * 2 * Math.PI * 900) * (1 - t / 0.04f) * 0.4f);
-                foreach (var x in new[] { Shot, Reload, Bonk, Swing, SmgShot, SmgReload, Pickup }) kind[x] = 0;
+                foreach (var x in new[] { Shot, Reload, Bonk, Swing, SmgShot, SmgReload, Pickup, Launch, Boom }) kind[x] = 0;
                 foreach (var x in new[] { Jump, Pad, Dash, Rocket }) kind[x] = 1;
                 foreach (var x in new[] { Hit, Kill, Hurt, Death }) kind[x] = 2;
                 kind[Click] = 3;

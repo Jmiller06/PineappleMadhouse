@@ -116,8 +116,8 @@ namespace PineappleMadhouse
         public static readonly string[] TileNames =
             { "white", "floor", "brick", "crate", "hazard", "pineapple", "leaf", "metal", "barrel", "disco", "pad", "wood", "cow", "face", "shirt", "sun", "wall", "tunnel" };
         public static readonly string[] DecorNames = { "flamingo", "cone", "duck", "pineapple" };
-        /// <summary>What a pickup hands out, by Kind (see Tuning.PickupSmg and PickupBoots).</summary>
-        public static readonly string[] PickupNames = { "smg", "boots" };
+        /// <summary>What a pickup hands out, by Kind (see Tuning.PickupSmg, PickupBoots and PickupRocket).</summary>
+        public static readonly string[] PickupNames = { "smg", "boots", "rocket" };
         public static readonly string[] DirNames = { "+x", "+z", "-x", "-z" };
         static readonly string[] SymNames = { "none", "mirror", "mirror4", "rotate2", "rotate4" };
 
@@ -332,6 +332,8 @@ namespace PineappleMadhouse
             m.Pieces.Add(new Piece { Type = PieceType.Pickup, Pos = new Vector3(0, 0, 0) });
             // Rocket boots on top of the disco platform: whoever holds the high ground gets to fly.
             m.Pieces.Add(new Piece { Type = PieceType.Pickup, Kind = Tuning.PickupBoots, Pos = new Vector3(0, 3, 0) });
+            // And the rocket launcher floating high over the big pineapple: you need the boots to reach it.
+            m.Pieces.Add(new Piece { Type = PieceType.Pickup, Kind = Tuning.PickupRocket, Pos = new Vector3(0, 14.5f, 0) });
             // Corner jump pads and spawns.
             m.Pieces.Add(new Piece { Type = PieceType.Pad, Pos = new Vector3(21.5f, 0, 21.5f), Size = 1.3f, Boost = 14.5f });
             m.Pieces.Add(new Piece { Type = PieceType.Spawn, Pos = new Vector3(15, 0, 15) });

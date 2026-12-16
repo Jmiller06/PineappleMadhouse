@@ -1,6 +1,6 @@
 # Pineapple Madhouse
 
-A multiplayer arena FPS with an emphasis on mobility and arcadey action. This is the first prototype: one map and an editor for making more, two weapons plus SMG and rocket-boot pickups, bots, and player-hosted games for 1 to 8 players.
+A multiplayer arena FPS with an emphasis on mobility and arcadey action. This is the first prototype: one map and an editor for making more, two weapons plus SMG, rocket launcher and rocket-boot pickups, bots, and player-hosted games for 1 to 8 players.
 
 Built with C# and [MonoGame](https://monogame.net/) (DesktopGL). All textures, the font and the sounds are generated in code, so there is no content pipeline to set up.
 
@@ -22,7 +22,7 @@ dotnet run -c Release
 | Left click | Fire the rifle, swing the shillelagh, or hold to spray the SMG |
 | Right click | Zoom the rifle |
 | R | Load a round (clicking with an empty rifle does the same), or change the SMG's magazine |
-| 1, 2, 3, Q or mouse wheel | Swap weapons (3 is the SMG, once you have one) |
+| 1 to 4, Q or mouse wheel | Swap weapons (3 is the SMG and 4 the rocket launcher, once you have them) |
 | Tab | Scoreboard |
 | Esc | Menu: add or remove bots, end the game, leave |
 | B / N | Host only: add or remove a bot |
@@ -35,6 +35,8 @@ Strafing in the air while turning builds speed, the way it does in the old arena
 - **Bolt-action rifle.** No magazine. It holds one round and you load each one by hand. One headshot kills, two chest shots kill, four shots anywhere else kill.
 - **Shillelagh.** Two hits from the front kill, one from behind. You run a little faster with it out.
 - **Submachine gun (pickup).** Walk over the gun spinning above a blue star to grab it. Fully automatic and very fast, with a 30-round magazine and two spare magazines. No zoom, and it sprays: the shots spread wider the longer you hold the trigger and when you're in the air. Four headshots, six chest hits or nine other hits kill. If you die holding it, it drops where you fell with the rounds it had left, and stays there until someone grabs it. It's gone for good if you run it dry. The pickup on the map comes back 20 seconds after someone takes it.
+
+- **Rocket launcher (pickup).** Three rockets, about a second apart. A direct hit kills outright; a near miss does splash damage to enemies within 4 m (85 right next to the blast, down to 15 at the edge, and walls block it). The blast shoves everyone nearby, you included, so you can rocket jump, but your own rockets never hurt you. If you die holding it, it drops with the rockets it had left. In Madhouse it floats high over the big pineapple: you need the rocket boots to reach it.
 
 ### Rocket boots (pickup)
 

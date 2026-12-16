@@ -29,6 +29,12 @@ namespace PineappleMadhouse
             {
                 eye = edCam; camYaw = edYaw; camPitch = edPitch;
             }
+            else if (demoMode == "launcher")
+            {
+                // Close-up of the rocket launcher floating high over the arena.
+                eye = new Vector3(1.6f, 15.9f, 2.4f);
+                camYaw = Tuning.YawTo(new Vector3(0, 0, 0) - new Vector3(eye.X, 0, eye.Z)); camPitch = -0.12f;
+            }
             else if (demoMode == "boots")
             {
                 // Close-up of the rocket boots on top of the disco platform.
@@ -76,13 +82,13 @@ namespace PineappleMadhouse
 
             DrawWorld(view, proj, eye, me);
             if (screen == Screen.Editor) DrawEditorWorld(view, proj);
-            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup" && demoMode != "drops" && demoMode != "boots" && demoMode != "rocket") DrawViewModel(view, aspect);
+            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup" && demoMode != "drops" && demoMode != "launcher" && demoMode != "boots" && demoMode != "rocket") DrawViewModel(view, aspect);
 
             sb.Begin(samplerState: SamplerState.PointClamp);
             if (screen == Screen.Menu) { if (optionsOpen) DrawOptions(); else DrawMenu(); }
             else if (screen == Screen.Connecting) { Panel(new Rectangle(0, VH / 2 - 30 * UiScale, VW, 60 * UiScale)); TextC(session is ClientSession cs && cs.Connected ? "GETTING THE MAP FROM THE HOST..." : "KNOCKING ON " + addrText + " ...", VH / 2 - 8 * UiScale, 2, Color.White); TextC("ESC TO GIVE UP", VH / 2 + 12 * UiScale, 1, Color.Gray); }
             else if (screen == Screen.Editor) DrawEditorUi(view, proj);
-            else if (me != null && demoMode != "pickup" && demoMode != "drops" && demoMode != "boots" && demoMode != "rocket") DrawHud(me, view, proj);
+            else if (me != null && demoMode != "pickup" && demoMode != "drops" && demoMode != "boots" && demoMode != "rocket" && demoMode != "launcher") DrawHud(me, view, proj);
             sb.End();
             uiClick = false;
 
@@ -143,6 +149,7 @@ namespace PineappleMadhouse
                 foreach (var p in session.Players)
                     if (p.Alive && (p != me || demoMode == "top")) DrawPlayer(p);
 
+            if (screen == Screen.Playing) foreach (var r in session.Rockets) DrawRocketShell(r.Pos, r.Vel);
             foreach (var p in particles)
             {
                 Vector3 h = new Vector3(p.Size);
@@ -251,6 +258,13 @@ namespace PineappleMadhouse
                 DrawBoot(Matrix.CreateTranslation(0.17f, 0, 0) * b, 1, false);
                 return;
             }
+            if (s.Kind == Tuning.PickupRocket)
+            {
+                Matrix lm = Matrix.CreateTranslation(0, -0.03f, 0.05f) * Matrix.CreateScale(1.5f) * Matrix.CreateRotationY(spin)
+                          * Matrix.CreateTranslation(s.Pos + new Vector3(0, 0.8f + bob, 0));
+                DrawLauncher(lm, true);
+                return;
+            }
             // Spin about the middle of the gun, not its grip.
             Matrix m = Matrix.CreateTranslation(0, -0.02f, 0.15f) * Matrix.CreateScale(2.2f) * Matrix.CreateRotationY(spin)
                      * Matrix.CreateTranslation(s.Pos + new Vector3(0, 0.75f + bob, 0));
@@ -299,6 +313,53 @@ namespace PineappleMadhouse
                 batch.Box(nz, new Vector3(-0.034f, -0.034f, 0.08f), new Vector3(0.034f, 0.034f, 0.08f + len), Tiles.White, new Color(255, 120, 20));
                 batch.Box(nz, new Vector3(-0.02f, -0.02f, 0.07f), new Vector3(0.02f, 0.02f, 0.08f + len * 0.6f), Tiles.White, new Color(255, 240, 160));
             }
+        }
+
+        /// <summary>
+        /// An olive-drab shoulder-fired rocket launcher, the tube running down -Z from the grip at the origin, with a
+        /// red-tipped warhead poking out of the front while it is loaded.
+        /// </summary>
+        void DrawLauncher(Matrix m, bool loadedRound)
+        {
+            Color olive = new Color(92, 104, 52), dark = new Color(60, 68, 34), black = new Color(28, 28, 30), steel = new Color(110, 112, 118);
+            // The tube, with bands, a flared muzzle and a bell-shaped back end.
+            batch.Box(m, new Vector3(-0.055f, 0.0f, -0.62f), new Vector3(0.055f, 0.11f, 0.42f), Tiles.White, olive);
+            batch.Box(m, new Vector3(-0.06f, -0.005f, -0.3f), new Vector3(0.06f, 0.115f, -0.26f), Tiles.White, dark);
+            batch.Box(m, new Vector3(-0.06f, -0.005f, 0.1f), new Vector3(0.06f, 0.115f, 0.14f), Tiles.White, dark);
+            batch.Box(m, new Vector3(-0.068f, -0.013f, -0.66f), new Vector3(0.068f, 0.123f, -0.6f), Tiles.White, dark);
+            batch.Box(m, new Vector3(-0.07f, -0.015f, 0.42f), new Vector3(0.07f, 0.125f, 0.47f), Tiles.White, dark);
+            batch.Box(m, new Vector3(-0.085f, -0.03f, 0.47f), new Vector3(0.085f, 0.14f, 0.53f), Tiles.White, black);
+            // Pistol grip and trigger, a front grip, and a boxy sight on the left.
+            Matrix grip = Matrix.CreateRotationX(-0.25f) * m;
+            batch.Box(grip, new Vector3(-0.02f, -0.13f, -0.03f), new Vector3(0.02f, 0.0f, 0.03f), Tiles.White, black);
+            batch.Box(m, new Vector3(-0.004f, -0.045f, -0.065f), new Vector3(0.004f, 0.0f, -0.05f), Tiles.White, steel);
+            batch.Box(m, new Vector3(-0.018f, -0.11f, -0.34f), new Vector3(0.018f, 0.0f, -0.29f), Tiles.White, black);
+            batch.Box(m, new Vector3(-0.11f, 0.06f, -0.2f), new Vector3(-0.055f, 0.11f, -0.08f), Tiles.White, black);
+            batch.Box(m, new Vector3(-0.1f, 0.07f, -0.205f), new Vector3(-0.065f, 0.1f, -0.2f), Tiles.White, new Color(90, 180, 255));
+            // Shoulder pad.
+            batch.Box(m, new Vector3(-0.06f, -0.03f, 0.18f), new Vector3(0.06f, 0.0f, 0.36f), Tiles.White, black);
+            if (loadedRound)
+            {
+                // The warhead: an olive body tapering to a red tip.
+                batch.Box(m, new Vector3(-0.045f, 0.01f, -0.74f), new Vector3(0.045f, 0.1f, -0.62f), Tiles.White, new Color(70, 80, 40));
+                batch.Box(m, new Vector3(-0.032f, 0.023f, -0.82f), new Vector3(0.032f, 0.087f, -0.74f), Tiles.White, new Color(200, 40, 30));
+                batch.Box(m, new Vector3(-0.015f, 0.04f, -0.86f), new Vector3(0.015f, 0.07f, -0.82f), Tiles.White, new Color(200, 40, 30));
+            }
+        }
+
+        /// <summary>A rocket in flight, pointing the way it is going, with a flame out the back.</summary>
+        void DrawRocketShell(Vector3 pos, Vector3 vel)
+        {
+            float sp = vel.Length(); if (sp < 0.01f) return;
+            Vector3 d = vel / sp;
+            Matrix m = Matrix.CreateWorld(pos, d, Math.Abs(d.Y) > 0.99f ? Vector3.UnitX : Vector3.Up);
+            batch.Box(m, new Vector3(-0.05f, -0.05f, -0.2f), new Vector3(0.05f, 0.05f, 0.18f), Tiles.White, new Color(70, 80, 40));
+            batch.Box(m, new Vector3(-0.035f, -0.035f, -0.3f), new Vector3(0.035f, 0.035f, -0.2f), Tiles.White, new Color(200, 40, 30));
+            batch.Box(m, new Vector3(-0.1f, -0.006f, 0.1f), new Vector3(0.1f, 0.006f, 0.2f), Tiles.White, new Color(50, 50, 50));
+            batch.Box(m, new Vector3(-0.006f, -0.1f, 0.1f), new Vector3(0.006f, 0.1f, 0.2f), Tiles.White, new Color(50, 50, 50));
+            float len = 0.2f + (float)rng.NextDouble() * 0.2f;
+            batch.Box(m, new Vector3(-0.045f, -0.045f, 0.18f), new Vector3(0.045f, 0.045f, 0.18f + len), Tiles.White, new Color(255, 120, 20));
+            batch.Box(m, new Vector3(-0.025f, -0.025f, 0.18f), new Vector3(0.025f, 0.025f, 0.18f + len * 0.6f), Tiles.White, new Color(255, 240, 160));
         }
 
         /// <summary>
@@ -364,7 +425,12 @@ namespace PineappleMadhouse
             // Weapon arm: aims with pitch, or chops when swinging.
             float chop = p.SwingAnim > 0 ? (float)Math.Sin((1 - p.SwingAnim / 0.3f) * Math.PI) * 1.6f : 0;
             Matrix arm = Hinge(1.3f, p.Weapon != Weapon.Shillelagh ? p.Pitch : 0.9f - chop);
-            if (p.Weapon == Weapon.Smg)
+            if (p.Weapon == Weapon.Rocket)
+            {
+                batch.Box(arm, new Vector3(0.28f, 1.18f, -0.5f), new Vector3(0.42f, 1.32f, 0.08f), Tiles.White, skin);
+                DrawLauncher(Matrix.CreateScale(1.4f) * Matrix.CreateTranslation(0.36f, 1.42f, -0.15f) * arm, true);
+            }
+            else if (p.Weapon == Weapon.Smg)
             {
                 batch.Box(arm, new Vector3(0.28f, 1.18f, -0.5f), new Vector3(0.42f, 1.32f, 0.08f), Tiles.White, skin);
                 DrawMp5(Matrix.CreateScale(1.5f) * Matrix.CreateTranslation(0.35f, 1.2f, -0.45f) * arm, 0);
@@ -401,7 +467,15 @@ namespace PineappleMadhouse
             fx.View = Matrix.Identity; fx.World = Matrix.Identity;
             fx.Projection = Matrix.CreatePerspectiveFieldOfView(MathHelper.ToRadians(60), aspect, 0.01f, 10f);
             float bob = (float)Math.Sin(walk) * 0.008f, sway = (float)Math.Cos(walk * 0.5f) * 0.006f;
-            if (weapon == Weapon.Smg)
+            if (weapon == Weapon.Rocket)
+            {
+                // Over the right shoulder. It dips while the next rocket goes in.
+                float load = tubeT > 0 ? (float)Math.Sin((1 - tubeT / Tuning.RocketInterval) * Math.PI) : 0;
+                Vector3 at = new Vector3(0.21f + sway, -0.15f + bob - load * 0.06f, -0.36f + kick * 0.08f);
+                Matrix m = Matrix.CreateScale(0.6f) * Matrix.CreateRotationX(kick * 0.12f - load * 0.2f) * Matrix.CreateRotationY(0.03f) * Matrix.CreateTranslation(at);
+                DrawLauncher(m, rockets > 0 && tubeT <= Tuning.RocketInterval * 0.4f);
+            }
+            else if (weapon == Weapon.Smg)
             {
                 // No sights to look down: it lives at the hip. The reload tips it over and swaps the magazine.
                 float rt = smgReloadT > 0 ? 1 - smgReloadT / Tuning.SmgReload : 0;
@@ -551,7 +625,7 @@ namespace PineappleMadhouse
             if (Button(new Rectangle(x + w / 2 + 2 * u, y, w / 2 - 2 * u, h), "QUIT", new Color(90, 30, 50))) pending = Exit;
             Text("V" + GameVersion.Current, 4 * u, VH - 10 * u, 1, new Color(255, 255, 255, 170));
             TextC("WASD MOVE - SPACE JUMP, AGAIN IN MID AIR, HOLD TO BUNNY HOP - SHIFT DASH", VH - 34 * u, 1, Color.White);
-            TextC("CLICK FIRE - RIGHT CLICK ZOOM - R RELOAD - 1 2 3 OR Q SWAP - TAB SCORES - ESC MENU", VH - 22 * u, 1, Color.White);
+            TextC("CLICK FIRE - RIGHT CLICK ZOOM - R RELOAD - 1 TO 4 OR Q SWAP - TAB SCORES - ESC MENU", VH - 22 * u, 1, Color.White);
         }
 
         // ---------------------------------------------------------------- HUD
@@ -578,6 +652,18 @@ namespace PineappleMadhouse
                 // Crosshair and hit marker.
                 Color xc = weapon == Weapon.Rifle && !loaded ? new Color(255, 90, 90) : Color.White;
                 Fill(new Rectangle(cx - u, cy - u, 2 * u, 2 * u), xc);
+                if (weapon == Weapon.Rocket)
+                {
+                    // Four corners of a box: where the rocket goes.
+                    Color rc = tubeT > 0 ? new Color(255, 90, 90) : Color.White;
+                    int g = 10 * u;
+                    foreach (int sx in new[] { -1, 1 })
+                        foreach (int sy in new[] { -1, 1 })
+                        {
+                            Fill(new Rectangle(cx + (sx < 0 ? -g : g - 4 * u), cy + sy * g - (sy < 0 ? 0 : u), 4 * u, u), rc);
+                            Fill(new Rectangle(cx + sx * g - (sx < 0 ? 0 : u), cy + (sy < 0 ? -g : g - 4 * u), u, 4 * u), rc);
+                        }
+                }
                 if (weapon == Weapon.Smg)
                 {
                     // The ticks sit where the spray can land, so they spread out as you hold the trigger.
@@ -614,14 +700,19 @@ namespace PineappleMadhouse
                 }
 
                 // Weapon.
-                string wname = weapon == Weapon.Rifle ? "1 BOLT-ACTION RIFLE" : weapon == Weapon.Smg ? "3 SUBMACHINE GUN" : "2 SHILLELAGH";
+                string wname = weapon == Weapon.Rifle ? "1 BOLT-ACTION RIFLE" : weapon == Weapon.Smg ? "3 SUBMACHINE GUN" : weapon == Weapon.Rocket ? "4 ROCKET LAUNCHER" : "2 SHILLELAGH";
                 string state = weapon == Weapon.Shillelagh ? "ONE BONK FROM BEHIND"
+                    : weapon == Weapon.Rocket ? (tubeT > 0 ? "LOADING..." : rockets + (rockets == 1 ? " ROCKET LEFT" : " ROCKETS LEFT"))
                     : weapon == Weapon.Smg ? (smgReloadT > 0 ? "NEW MAGAZINE..." : smgMag + " / " + smgSpare + (smgSpare == 0 ? "  LAST MAG" : ""))
                     : reloadT > 0 ? "LOADING A ROUND..." : loaded ? "ONE IN THE CHAMBER" : "EMPTY - CLICK OR R TO LOAD";
                 int ww = 170 * u, wx = VW - ww - 8 * u;
                 Panel(new Rectangle(wx, hy - 6 * u, ww, 28 * u));
                 Text(wname, wx + 6 * u, hy - 2 * u, 1, new Color(255, 210, 0));
-                if (hasSmg && weapon != Weapon.Smg) Text("3 SMG", wx + ww - TextW("3 SMG", 1) - 6 * u, hy - 2 * u, 1, new Color(70, 140, 255));
+                string extra = (hasSmg && weapon != Weapon.Smg ? "3 SMG " : "") + (rockets > 0 && weapon != Weapon.Rocket ? "4 RKT" : "");
+                extra = extra.Trim();
+                if (extra.Length > 0) Text(extra, wx + ww - TextW(extra, 1) - 6 * u, hy - 2 * u, 1, new Color(70, 140, 255));
+                if (weapon == Weapon.Rocket)
+                    for (int i = 0; i < rockets; i++) Fill(new Rectangle(wx + ww - 6 * u - (i + 1) * 8 * u + 2 * u, hy + 9 * u, 6 * u, 8 * u), new Color(255, 90, 60));
                 Text(state, wx + 6 * u, hy + 9 * u, 1, weapon == Weapon.Rifle && !loaded && reloadT <= 0 ? new Color(255, 90, 90) : Color.White);
                 if (reloadT > 0) Fill(new Rectangle(wx, hy + 20 * u, (int)(ww * (1 - reloadT / Tuning.ReloadTime)), 2 * u), new Color(255, 210, 0));
                 if (weapon == Weapon.Smg)
