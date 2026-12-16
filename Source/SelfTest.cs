@@ -32,6 +32,30 @@ namespace PineappleMadhouse
             Check(!lvl.LineOfSight(new Vector3(10, 1, 4), new Vector3(-10, 1, 4)), "centre pillars block shots");
             Check(!lvl.LineOfSight(new Vector3(12, 0.5f, 4), new Vector3(7, 0.5f, 4)), "ramps block shots");
 
+            Console.WriteLine("Maps");
+            Check(lvl.Boxes.Count == 46 && lvl.Ramps.Count == 8 && lvl.Pads.Count == 4 && lvl.Decor.Count == 21,
+                $"built-in map expands four ways, centre pieces kept once ({lvl.Boxes.Count} boxes, {lvl.Ramps.Count} ramps, {lvl.Pads.Count} pads, {lvl.Decor.Count} decor)");
+            var mad = MapData.Madhouse();
+            var back = MapData.FromJson(mad.ToJson());
+            Check(back.ToJson() == mad.ToJson() && back.Pieces.Count == mad.Pieces.Count && back.Symmetry == Symmetry.Rotate4, "a map survives being saved and loaded");
+            var again = new Level(MapData.Unpack(mad.Pack()));
+            bool same = again.Boxes.Count == lvl.Boxes.Count && again.Spawns.Count == lvl.Spawns.Count;
+            for (int i = 0; same && i < lvl.Boxes.Count; i++) same = again.Boxes[i].Min == lvl.Boxes[i].Min && again.Boxes[i].Max == lvl.Boxes[i].Max && again.Boxes[i].Tile == lvl.Boxes[i].Tile;
+            Check(same, $"the packed map a host sends rebuilds the same level ({mad.Pack().Length} bytes)");
+            var one = new MapData { Symmetry = Symmetry.Mirror };
+            one.Pieces.Add(new Piece { Type = PieceType.Ramp, Min = new Vector3(4, 0, 2), Max = new Vector3(8, 2, 6), Dir = 0 });
+            one.Pieces.Add(new Piece { Type = PieceType.Box, Min = new Vector3(-2, 0, 10), Max = new Vector3(2, 1, 12) });
+            var ml = new Level(one);
+            Check(ml.Ramps.Count == 2 && ml.Ramps[1].MinX == -8 && ml.Ramps[1].MaxX == -4 && ml.Ramps[1].Dir == 2, "mirror symmetry flips a ramp to the other side, rising the other way");
+            Check(ml.Boxes.Count == 6, "a box centred on the mirror line is not doubled");
+            one.Symmetry = Symmetry.Mirror4;
+            Check(new Level(one).Ramps.Count == 4 && new Level(one).Boxes.Count == 7, "mirroring both ways makes four copies");
+            one.Symmetry = Symmetry.Rotate2;
+            ml = new Level(one);
+            Check(ml.Ramps.Count == 2 && ml.Ramps[1].MinX == -8 && ml.Ramps[1].MinZ == -6 && ml.Ramps[1].Dir == 2, "two-way rotation puts the copy diagonally opposite");
+            Check(ml.Spawns.Count == 1, "a map with no spawns still gets one so a match can start");
+            Check(MapData.FromJson("{\"pieces\":[{\"type\":\"wat\"},{\"type\":\"box\",\"min\":[0,0,0],\"max\":[1,1,1],\"tile\":\"nope\"},7]}").Pieces.Count == 1, "unknown pieces in a map file are skipped, not fatal");
+
             Console.WriteLine("Movement");
             var m = Walk(lvl, new Vector3(13.5f, 0, 4), MathHelper.PiOver2, 1.3f);
             Check(Math.Abs(m.Pos.Y - 3) < 0.01f && m.Pos.X < 5, $"walk up the ramp onto the centre platform (ended at {m.Pos})");
@@ -89,7 +113,9 @@ namespace PineappleMadhouse
             Check(!match.Ended && kills == 0, "new game clears the scoreboard");
 
             Console.WriteLine("Networking");
-            var host = new HostSession("Host", 27999, true, 99);
+            var custom = MapData.Madhouse(); custom.Name = "TEST MAP";
+            custom.Pieces.Add(new Piece { Type = PieceType.Box, Min = new Vector3(21, 5, 21), Max = new Vector3(22, 6, 22), Tile = Tiles.Cow });
+            var host = new HostSession("Host", 27999, true, 99, map: custom);
             host.AddBot();
             for (int i = 0; i < 6; i++) host.AddBot();
             var client = new ClientSession("Guest", "127.0.0.1", 27999);
@@ -100,6 +126,7 @@ namespace PineappleMadhouse
             Check(guestOnHost != null && guestOnHost.Name == "GUEST" && !guestOnHost.IsBot, "host knows the guest by name");
             if (client.Ready)
             {
+                Check(client.Level.Map.Name == "TEST MAP" && client.Level.Boxes.Count == host.Level.Boxes.Count && client.Level.Boxes.Count == 50, "guest receives the host's map");
                 // Bots are shooting at the guest meanwhile, so keep asserting the position until it lands.
                 Pump(host, client, () => { if (client.Local != null) client.Local.Pos = new Vector3(1, 3, 1); return guestOnHost.Pos == new Vector3(1, 3, 1); });
                 Check(guestOnHost.Pos == new Vector3(1, 3, 1), "guest's movement reaches the host");

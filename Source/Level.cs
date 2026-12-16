@@ -39,91 +39,60 @@ namespace PineappleMadhouse
     public struct Decor { public int Kind; public Vector3 Pos; public float Yaw; }
     public struct SpawnPoint { public Vector3 Pos; public float Yaw; }
 
-    /// <summary>The arena. Everything is defined for one quadrant and rotated four ways about the centre.</summary>
+    /// <summary>A map made solid: its pieces copied by its symmetry, plus the floor and outer walls.</summary>
     public class Level
     {
-        public const float Half = 24f, WallH = 7f;
+        public readonly float Half, WallH;
+        public readonly MapData Map;
         public readonly List<Box> Boxes = new List<Box>();
         public readonly List<Ramp> Ramps = new List<Ramp>();
         public readonly List<Pad> Pads = new List<Pad>();
         public readonly List<Decor> Decor = new List<Decor>();
         public readonly List<SpawnPoint> Spawns = new List<SpawnPoint>();
+        /// <summary>For each box, ramp, pad, spawn and decor: the index in Map.Pieces it came from, or -1 for the floor and walls.</summary>
+        public readonly List<int> BoxSource = new List<int>(), RampSource = new List<int>(), PadSource = new List<int>(), SpawnSource = new List<int>(), DecorSource = new List<int>();
 
-        public Level() { Build(); }
+        public Level() : this(MapData.Madhouse()) { }
 
-        static Vector3 Rot(Vector3 p) => new Vector3(-p.Z, p.Y, p.X);
-
-        void Quad(Box b)
+        public Level(MapData map)
         {
-            for (int i = 0; i < 4; i++)
+            Map = map; Half = map.Size; WallH = map.WallHeight;
+            float H = Half;
+            AddBox(new Box(-H, -1, -H, H, 0, H, Tiles.Floor), -1);
+            AddBox(new Box(-H - 1, 0, -H - 1, -H, WallH, H + 1, Tiles.Wall), -1);
+            AddBox(new Box(H, 0, -H - 1, H + 1, WallH, H + 1, Tiles.Wall), -1);
+            AddBox(new Box(-H, 0, -H - 1, H, WallH, -H, Tiles.Wall), -1);
+            AddBox(new Box(-H, 0, H, H, WallH, H + 1, Tiles.Wall), -1);
+
+            var copies = MapData.Copies(map.Symmetry);
+            var seen = new HashSet<string>();
+            for (int i = 0; i < map.Pieces.Count; i++)
             {
-                Boxes.Add(b);
-                b = new Box(-b.Max.Z, b.Min.Y, b.Min.X, -b.Min.Z, b.Max.Y, b.Max.X, b.Tile, b.Tint);
+                seen.Clear();
+                foreach (var (q, flip) in copies)
+                {
+                    Piece p = map.Pieces[i].Transformed(q, flip);
+                    // A piece sitting on a mirror line or at the centre would land on itself: keep one.
+                    if (!seen.Add(p.Key())) continue;
+                    switch (p.Type)
+                    {
+                        case PieceType.Box: AddBox(new Box(p.Min.X, p.Min.Y, p.Min.Z, p.Max.X, p.Max.Y, p.Max.Z, p.Tile), i); break;
+                        case PieceType.Ramp:
+                            Ramps.Add(new Ramp { MinX = p.Min.X, MaxX = p.Max.X, MinZ = p.Min.Z, MaxZ = p.Max.Z, BaseY = p.Min.Y, TopY = p.Max.Y, Dir = p.Dir, Tile = p.Tile });
+                            RampSource.Add(i); break;
+                        case PieceType.Pad: Pads.Add(new Pad { X = p.Pos.X, Y = p.Pos.Y, Z = p.Pos.Z, Half = p.Size, Boost = p.Boost }); PadSource.Add(i); break;
+                        case PieceType.Spawn:
+                            Spawns.Add(new SpawnPoint { Pos = p.Pos, Yaw = p.HasYaw ? p.Yaw : (float)Math.Atan2(p.Pos.X, p.Pos.Z) });
+                            SpawnSource.Add(i); break;
+                        case PieceType.Decor: Decor.Add(new Decor { Kind = p.Kind, Pos = p.Pos, Yaw = p.Yaw }); DecorSource.Add(i); break;
+                    }
+                }
             }
+            // A match needs somewhere to put people.
+            if (Spawns.Count == 0) { Spawns.Add(new SpawnPoint { Pos = new Vector3(0, FloorBelow(new Vector3(0, 100, 0)), 0) }); SpawnSource.Add(-1); }
         }
 
-        void Quad(Ramp r)
-        {
-            for (int i = 0; i < 4; i++)
-            {
-                Ramps.Add(r);
-                r = new Ramp { MinX = -r.MaxZ, MaxX = -r.MinZ, MinZ = r.MinX, MaxZ = r.MaxX, BaseY = r.BaseY, TopY = r.TopY, Dir = (r.Dir + 1) % 4, Tile = r.Tile };
-            }
-        }
-
-        void QuadDecor(int kind, Vector3 p, float yaw)
-        {
-            for (int i = 0; i < 4; i++) { Decor.Add(new Decor { Kind = kind, Pos = p, Yaw = yaw }); p = Rot(p); yaw -= MathHelper.PiOver2; }
-        }
-
-        void Build()
-        {
-            const float H = Half;
-            // Floor and boundary walls.
-            Boxes.Add(new Box(-H, -1, -H, H, 0, H, Tiles.Floor));
-            Boxes.Add(new Box(-H - 1, 0, -H - 1, -H, WallH, H + 1, Tiles.Wall));
-            Boxes.Add(new Box(H, 0, -H - 1, H + 1, WallH, H + 1, Tiles.Wall));
-            Boxes.Add(new Box(-H, 0, -H - 1, H, WallH, -H, Tiles.Wall));
-            Boxes.Add(new Box(-H, 0, H, H, WallH, H + 1, Tiles.Wall));
-
-            // Centre: a disco platform on four pillars, with plus-shaped tunnels underneath.
-            Boxes.Add(new Box(-6, 2.6f, -6, 6, 3, 6, Tiles.Disco));
-            Quad(new Box(2, 0, 2, 6, 2.6f, 6, Tiles.Brick));
-            Quad(new Ramp { MinX = 6, MaxX = 14, MinZ = 2, MaxZ = 6, BaseY = 0, TopY = 3, Dir = 2, Tile = Tiles.Hazard });
-
-            // Cover.
-            Quad(new Box(11, 0, 11, 13, 2, 13, Tiles.Crate));
-            Quad(new Box(13, 0, 11.5f, 14, 1, 12.5f, Tiles.Crate));
-            Quad(new Box(15, 0, 8, 20, 1.4f, 8.6f, Tiles.Hazard));
-            Quad(new Box(17, 0, 17, 19, 4.5f, 19, Tiles.Cow));
-            Quad(new Box(9, 0, 16, 9.9f, 1.2f, 16.9f, Tiles.Barrel));
-            Quad(new Box(7.6f, 0, 16.4f, 8.5f, 1.2f, 17.3f, Tiles.Barrel));
-
-            // Side walkway with a tunnel beneath it, running along each outer wall.
-            Quad(new Box(20, 2.6f, -10, 24, 3, 10, Tiles.Metal));
-            Quad(new Box(20, 0, -10, 20.4f, 2.6f, -1.5f, Tiles.Tunnel));
-            Quad(new Box(20, 0, 1.5f, 20.4f, 2.6f, 10, Tiles.Tunnel));
-            Quad(new Ramp { MinX = 20, MaxX = 24, MinZ = 10, MaxZ = 18, BaseY = 0, TopY = 3, Dir = 3, Tile = Tiles.Hazard });
-
-            // Corner jump pads.
-            Vector3 pad = new Vector3(21.5f, 0, 21.5f);
-            for (int i = 0; i < 4; i++) { Pads.Add(new Pad { X = pad.X, Y = 0, Z = pad.Z, Half = 1.3f, Boost = 14.5f }); pad = Rot(pad); }
-
-            // Spawns, facing the centre.
-            foreach (var s in new[] { new Vector3(15, 0, 15), new Vector3(5, 0, 14) })
-            {
-                Vector3 p = s;
-                for (int i = 0; i < 4; i++) { Spawns.Add(new SpawnPoint { Pos = p, Yaw = (float)Math.Atan2(p.X, p.Z) }); p = Rot(p); }
-            }
-
-            // Non-colliding nonsense.
-            QuadDecor(0, new Vector3(14, 0, 20.5f), 0.6f);     // flamingo
-            QuadDecor(0, new Vector3(15.2f, 0, 21.3f), 2.2f);
-            QuadDecor(1, new Vector3(7, 0, 9), 0);             // traffic cone
-            QuadDecor(1, new Vector3(16, 0, 3), 0);
-            QuadDecor(2, new Vector3(22, 3, -8), 0);           // rubber duck on the walkway
-            Decor.Add(new Decor { Kind = 3, Pos = new Vector3(0, 8, 0) }); // giant spinning pineapple
-        }
+        void AddBox(Box b, int source) { Boxes.Add(b); BoxSource.Add(source); }
 
         public bool Collide(Vector3 feet, out Box hit)
         {

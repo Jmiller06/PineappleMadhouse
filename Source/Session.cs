@@ -23,12 +23,19 @@ namespace PineappleMadhouse
             foreach (char c in n) if (c >= 32 && c < 96 && sb.Length < 14) sb.Append(c);
             return sb.Length == 0 ? "PLAYER" : sb.ToString();
         }
+        public static string CleanMapName(string n)
+        {
+            n = (n ?? "").Trim().ToUpperInvariant();
+            var sb = new System.Text.StringBuilder();
+            foreach (char c in n) if (c >= 32 && c < 96 && sb.Length < 24) sb.Append(c);
+            return sb.Length == 0 ? "UNTITLED" : sb.ToString();
+        }
     }
 
     /// <summary>What the game talks to. The host and a joining client look the same from the outside.</summary>
     public abstract class Session
     {
-        public readonly Level Level = new Level();
+        public Level Level { get; protected set; }
         public readonly Queue<GameEvent> Events = new Queue<GameEvent>();
         public int LocalId = -1;
         public string Error;          // set when the session is dead
@@ -61,9 +68,14 @@ namespace PineappleMadhouse
 
         public readonly string Version;
 
-        public HostSession(string name, int port, bool networked = true, int seed = 0, string version = null)
+        readonly byte[] packedMap;
+
+        public HostSession(string name, int port, bool networked = true, int seed = 0, string version = null, MapData map = null)
         {
             Version = version ?? GameVersion.Current;
+            map = map ?? MapData.Madhouse();
+            Level = new Level(map);
+            packedMap = map.Pack();
             Match = new Match(Level, seed);
             LocalId = Match.AddPlayer(NetX.CleanName(name), false).Id;
             if (!networked) return;
@@ -98,7 +110,7 @@ namespace PineappleMadhouse
                 p = Match.AddPlayer(NetX.CleanName(r.GetString(32)), false);
                 if (p == null) { peer.Disconnect(); return; }
                 p.Peer = peer; peer.Tag = p;
-                w.Reset(); w.Put((byte)Msg.Welcome); w.Put((byte)p.Id);
+                w.Reset(); w.Put((byte)Msg.Welcome); w.Put((byte)p.Id); w.PutBytesWithLength(packedMap);
                 peer.Send(w, DeliveryMethod.ReliableOrdered);
                 return;
             }
@@ -187,7 +199,7 @@ namespace PineappleMadhouse
         public override bool IsHost => false;
         public override IList<Player> Players => players;
         public override bool Ended => ended;
-        public bool Ready => LocalId >= 0 && Local != null;
+        public bool Ready => LocalId >= 0 && Level != null && Local != null;
 
         public ClientSession(string name, string address, int port, string version = null)
         {
@@ -234,7 +246,15 @@ namespace PineappleMadhouse
         {
             switch ((Msg)r.GetByte())
             {
-                case Msg.Welcome: LocalId = r.GetByte(); break;
+                case Msg.Welcome:
+                {
+                    // The host sends its map, so everyone plays on it without needing the file.
+                    int id = r.GetByte();
+                    try { Level = new Level(MapData.Unpack(r.GetBytesWithLength())); }
+                    catch (Exception) { Error = "THE HOST SENT A MAP WE COULD NOT READ"; break; }
+                    LocalId = id;
+                    break;
+                }
                 case Msg.Event:
                     Events.Enqueue(new GameEvent { Type = (EvType)r.GetByte(), A = r.GetSByte(), B = r.GetSByte(), Kind = r.GetByte(), P1 = r.GetV3(), P2 = r.GetV3() });
                     break;

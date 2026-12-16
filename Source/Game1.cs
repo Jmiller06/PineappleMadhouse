@@ -9,7 +9,7 @@ namespace PineappleMadhouse
 {
     public partial class Game1 : Game
     {
-        enum Screen { Menu, Connecting, Playing }
+        enum Screen { Menu, Connecting, Playing, Editor }
 
         struct Particle { public Vector3 Pos, Vel; public float Life, Size; public Color Color; }
         struct Tracer { public Vector3 A, B; public float Life; }
@@ -30,7 +30,10 @@ namespace PineappleMadhouse
         Sfx sfx;
         readonly Updater updater = new Updater();
         readonly bool noUpdate;
-        Level menuLevel;
+        Level menuLevel, shownLevel;
+        List<MapLibrary.Entry> maps;
+        int mapIndex;
+        MapData menuMap;
 
         Screen screen = Screen.Menu;
         Session session;
@@ -91,19 +94,25 @@ namespace PineappleMadhouse
             white = new Texture2D(GraphicsDevice, 1, 1); white.SetData(new[] { Color.White });
             fx = new BasicEffect(GraphicsDevice) { TextureEnabled = true, VertexColorEnabled = true, LightingEnabled = false, Texture = atlas };
             sfx = new Sfx();
-            menuLevel = new Level();
-            BuildLevelMesh(menuLevel);
+            maps = MapLibrary.List();
+            menuMap = MapData.Madhouse();
+            menuLevel = new Level(menuMap);
+            ShowLevel(menuLevel);
             Window.TextInput += OnTextInput;
             if (!noUpdate) updater.Start();
-            if (demoPath != null && demoMode != "menu")
+            if (demoMode == "editor") OpenEditor(MapData.Madhouse());
+            else if (demoPath != null && demoMode != "menu")
             {
                 StartHost(false);
                 for (int i = 0; i < 7; i++) session.AddBot();
             }
         }
 
-        void BuildLevelMesh(Level lvl)
+        /// <summary>Makes this the level that gets drawn, rebuilding its mesh.</summary>
+        void ShowLevel(Level lvl)
         {
+            shownLevel = lvl;
+            levelVb?.Dispose();
             foreach (var b in lvl.Boxes) batch.Box(Matrix.Identity, b.Min, b.Max, b.Tile, b.Tint, 2f);
             foreach (var r in lvl.Ramps) batch.Ramp(r, 2f);
             levelVb = batch.ToBuffer(GraphicsDevice, out levelTris);
@@ -111,6 +120,7 @@ namespace PineappleMadhouse
 
         void OnTextInput(object sender, TextInputEventArgs e)
         {
+            if (screen == Screen.Editor) { EditorTextInput(e.Character); return; }
             if (screen != Screen.Menu) return;
             ref string s = ref nameText;
             if (focus == 1) s = ref addrText;
@@ -123,7 +133,7 @@ namespace PineappleMadhouse
 
         void StartHost(bool networked = true)
         {
-            session = new HostSession(nameText, Tuning.Port, networked);
+            session = new HostSession(nameText, Tuning.Port, networked, map: menuMap);
             EnterGame();
         }
 
@@ -136,13 +146,26 @@ namespace PineappleMadhouse
         void EnterGame()
         {
             screen = Screen.Playing; paused = false; lastSeq = -1; menuError = "";
+            ShowLevel(session.Level);
             particles.Clear(); tracers.Clear(); feed.Clear(); deathText = ""; bannerT = 0;
         }
 
         void LeaveToMenu(string message = "")
         {
             session?.Close(); session = null;
+            if (testingMap) { BackToEditor(); return; }
+            ShowLevel(menuLevel);
             screen = Screen.Menu; menuError = message ?? ""; IsMouseVisible = true; wasCaptured = false;
+        }
+
+        void PickMenuMap(int delta)
+        {
+            maps = MapLibrary.List();
+            mapIndex = ((mapIndex + delta) % maps.Count + maps.Count) % maps.Count;
+            try { menuMap = MapLibrary.Load(maps[mapIndex]); }
+            catch (Exception) { menuError = "COULD NOT READ " + maps[mapIndex].Name; menuMap = MapData.Madhouse(); mapIndex = 0; }
+            menuLevel = new Level(menuMap);
+            ShowLevel(menuLevel);
         }
 
         // ---------------------------------------------------------------- update
@@ -175,6 +198,10 @@ namespace PineappleMadhouse
                     break;
                 case Screen.Playing:
                     UpdatePlaying(dt);
+                    if (testingMap && screen == Screen.Playing && Pressed(Keys.F5)) LeaveToMenu();
+                    break;
+                case Screen.Editor:
+                    UpdateEditor(dt);
                     break;
             }
             UpdateEffects(dt);

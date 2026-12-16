@@ -12,6 +12,10 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Maps in the repo's Maps folder ship with the game. -->
+    <None Include="Maps\**\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.6.1" />
     <PackageReference Include="LiteNetLib" Version="1.3.5" />
     <PackageReference Include="Velopack" Version="1.2.161" />

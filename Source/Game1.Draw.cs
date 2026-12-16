@@ -25,7 +25,11 @@ namespace PineappleMadhouse
 
             Player me = screen == Screen.Playing ? session.Local : null;
             Vector3 eye; float camYaw, camPitch, roll = 0;
-            if (me != null && demoMode != "top")
+            if (screen == Screen.Editor)
+            {
+                eye = edCam; camYaw = edYaw; camPitch = edPitch;
+            }
+            else if (me != null && demoMode != "top")
             {
                 eye = me.Pos + new Vector3(0, me.Alive ? Tuning.Eye : 0.5f, 0);
                 camYaw = yaw; camPitch = pitch - kick * 0.04f;
@@ -54,11 +58,13 @@ namespace PineappleMadhouse
             sb.End();
 
             DrawWorld(view, proj, eye, me);
+            if (screen == Screen.Editor) DrawEditorWorld(view, proj);
             if (me != null && me.Alive && demoMode != "top") DrawViewModel(view, aspect);
 
             sb.Begin(samplerState: SamplerState.PointClamp);
             if (screen == Screen.Menu) DrawMenu();
             else if (screen == Screen.Connecting) { Panel(new Rectangle(0, VH / 2 - 30 * UiScale, VW, 60 * UiScale)); TextC("KNOCKING ON " + addrText + " ...", VH / 2 - 8 * UiScale, 2, Color.White); TextC("ESC TO GIVE UP", VH / 2 + 12 * UiScale, 1, Color.Gray); }
+            else if (screen == Screen.Editor) DrawEditorUi(view, proj);
             else if (me != null) DrawHud(me, view, proj);
             sb.End();
             uiClick = false;
@@ -100,7 +106,7 @@ namespace PineappleMadhouse
             foreach (var pass in fx.CurrentTechnique.Passes) { pass.Apply(); GraphicsDevice.DrawPrimitives(PrimitiveType.TriangleList, 0, levelTris); }
             GraphicsDevice.SetVertexBuffer(null);
 
-            Level lvl = session?.Level ?? menuLevel;
+            Level lvl = shownLevel;
             float pulse = 0.75f + 0.25f * (float)Math.Sin(time * 8);
             foreach (var p in lvl.Pads)
                 batch.Box(Matrix.Identity, new Vector3(p.X - p.Half, p.Y, p.Z - p.Half), new Vector3(p.X + p.Half, p.Y + 0.06f, p.Z + p.Half), Tiles.Pad, new Color(pulse, pulse, pulse));
@@ -304,15 +310,21 @@ namespace PineappleMadhouse
             }
             TextC("AN ARENA SHOOTER OF QUESTIONABLE TASTE", 82 * u, 1, Color.White);
 
-            int w = 220 * u, x = cx - w / 2, y = 120 * u, h = 22 * u;
-            Panel(new Rectangle(x - 16 * u, y - 20 * u, w + 32 * u, 196 * u));
-            Field(new Rectangle(x, y, w, h), "YOUR NAME", nameText, 0); y += 40 * u;
-            Field(new Rectangle(x, y, w, h), "HOST ADDRESS (ONLY NEEDED TO JOIN)", addrText, 1); y += 34 * u;
-            if (Button(new Rectangle(x, y, w, h), "HOST A GAME")) pending = () => StartHost(); y += 28 * u;
-            if (Button(new Rectangle(x, y, w, h), "JOIN A GAME")) pending = StartJoin; y += 28 * u;
+            int w = 220 * u, x = cx - w / 2, y = 116 * u, h = 20 * u;
+            Panel(new Rectangle(x - 16 * u, y - 20 * u, w + 32 * u, 204 * u));
+            Field(new Rectangle(x, y, w, h), "YOUR NAME", nameText, 0); y += 36 * u;
+            Field(new Rectangle(x, y, w, h), "HOST ADDRESS (ONLY NEEDED TO JOIN)", addrText, 1); y += 26 * u;
+            if (Button(new Rectangle(x, y, h, h), "<")) pending = () => PickMenuMap(-1);
+            if (Button(new Rectangle(x + w - h, y, h, h), ">")) pending = () => PickMenuMap(1);
+            Fill(new Rectangle(x + h + 2 * u, y, w - 2 * h - 4 * u, h), new Color(25, 12, 50));
+            string mapLabel = "MAP: " + menuMap.Name;
+            Text(mapLabel, x + (w - TextW(mapLabel, 1)) / 2, y + (h - Art.GlyphH * u) / 2, 1, new Color(255, 210, 0)); y += 24 * u;
+            if (Button(new Rectangle(x, y, w, h), "HOST A GAME")) pending = () => StartHost(); y += 24 * u;
+            if (Button(new Rectangle(x, y, w, h), "JOIN A GAME")) pending = StartJoin; y += 24 * u;
+            if (Button(new Rectangle(x, y, w, h), "MAP EDITOR")) pending = () => OpenEditor(menuMap.Clone()); y += 24 * u;
             if (Button(new Rectangle(x, y, w, h), "QUIT", new Color(90, 30, 50))) pending = Exit;
-            if (menuError.Length > 0) TextC(menuError, 104 * u - 8 * u, 1, new Color(255, 120, 120));
-            else if (updater.Status.Length > 0) TextC(updater.Status, 104 * u - 8 * u, 1, new Color(120, 255, 140));
+            if (menuError.Length > 0) TextC(menuError, 90 * u, 1, new Color(255, 120, 120));
+            else if (updater.Status.Length > 0) TextC(updater.Status, 90 * u, 1, new Color(120, 255, 140));
             Text("V" + GameVersion.Current, 4 * u, VH - 10 * u, 1, new Color(255, 255, 255, 170));
             TextC("WASD MOVE - SPACE JUMP, AGAIN IN MID AIR, HOLD TO BUNNY HOP - SHIFT DASH", VH - 34 * u, 1, Color.White);
             TextC("CLICK FIRE - RIGHT CLICK ZOOM - R RELOAD - 1 2 OR Q SWAP - TAB SCORES - ESC MENU", VH - 22 * u, 1, Color.White);
@@ -429,7 +441,7 @@ namespace PineappleMadhouse
                 TextC(session.Players.Count + " OF 8 SLOTS USED, " + bots + " BOTS", y, 1, Color.White); y += 14 * u;
                 if (Button(new Rectangle(x, y, w, h), "END GAME", new Color(160, 40, 40))) pending = () => { session.EndGame(); paused = false; }; y += 28 * u;
             }
-            if (Button(new Rectangle(x, y, w, h), session.IsHost ? "CLOSE THE GAME" : "LEAVE", new Color(90, 30, 50))) pending = () => LeaveToMenu(); y += 30 * u;
+            if (Button(new Rectangle(x, y, w, h), testingMap ? "BACK TO EDITOR" : session.IsHost ? "CLOSE THE GAME" : "LEAVE", new Color(90, 30, 50))) pending = () => LeaveToMenu(); y += 30 * u;
             if (session.IsHost)
             {
                 TextC("FRIENDS JOIN WITH YOUR ADDRESS:", y, 1, new Color(60, 240, 255)); y += 11 * u;
