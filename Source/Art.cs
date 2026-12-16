@@ -310,6 +310,9 @@ namespace PineappleMadhouse
     {
         public SoundEffect Shot, Reload, Bonk, Swing, Hit, Kill, Hurt, Jump, Pad, Dash, Death, Click;
         bool ok;
+        /// <summary>The volume sliders. Every sound is scaled by Master and by the slider for its kind.</summary>
+        public Settings Settings = new Settings();
+        readonly System.Collections.Generic.Dictionary<SoundEffect, int> kind = new System.Collections.Generic.Dictionary<SoundEffect, int>();
 
         public Sfx()
         {
@@ -330,6 +333,10 @@ namespace PineappleMadhouse
                 Dash = Make(0.25f, t => { lp += (noise() - lp) * 0.35f; return lp * (1 - t / 0.25f); });
                 Death = Make(0.6f, t => Math.Sign(Math.Sin(t * 2 * Math.PI * (440 * Math.Exp(-t * 3)))) * (1 - t / 0.6f) * 0.35f);
                 Click = Make(0.04f, t => (float)Math.Sin(t * 2 * Math.PI * 900) * (1 - t / 0.04f) * 0.4f);
+                foreach (var x in new[] { Shot, Reload, Bonk, Swing }) kind[x] = 0;
+                foreach (var x in new[] { Jump, Pad, Dash }) kind[x] = 1;
+                foreach (var x in new[] { Hit, Kill, Hurt, Death }) kind[x] = 2;
+                kind[Click] = 3;
                 ok = true;
             }
             catch (Exception) { ok = false; }
@@ -350,7 +357,11 @@ namespace PineappleMadhouse
 
         public void Play(SoundEffect s, float volume = 1, float pitch = 0)
         {
-            if (!ok || s == null || volume <= 0.01f) return;
+            if (!ok || s == null) return;
+            var set = Settings;
+            int k = kind.TryGetValue(s, out int kk) ? kk : 0;
+            volume *= set.Master * (k == 0 ? set.Weapons : k == 1 ? set.Movement : k == 2 ? set.Hits : set.Menu);
+            if (volume <= 0.01f) return;
             try { s.Play(MathHelper.Clamp(volume, 0, 1), MathHelper.Clamp(pitch, -1, 1), 0); } catch (Exception) { ok = false; }
         }
     }

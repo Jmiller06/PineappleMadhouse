@@ -28,7 +28,9 @@ namespace PineappleMadhouse
         float edHeight = 2f;
         float EdGrid => GridSizes[edGridIx];
         readonly List<string> edUndo = new List<string>(), edRedo = new List<string>();
-        bool edDirty, edMenu, edNameFocus, edLooking, edConfirmExit, testingMap;
+        bool edDirty, edMenu, edNameFocus, edLooking, testingMap;
+        // The action waiting for a second click because it would throw away unsaved changes ("exit", "new", "open:<file>").
+        string edConfirm;
         Point edLookRestore;
         string edStatus = ""; float edStatusT;
         List<MapLibrary.Entry> edMaps = new List<MapLibrary.Entry>();
@@ -41,7 +43,7 @@ namespace PineappleMadhouse
 
         void OpenEditor(MapData map)
         {
-            edMap = map; edUndo.Clear(); edRedo.Clear(); edSel = -1; edDirty = false; edMenu = false; edConfirmExit = false;
+            edMap = map; edUndo.Clear(); edRedo.Clear(); edSel = -1; edDirty = false; edMenu = false; edConfirm = null;
             edCam = new Vector3(0, map.Size * 1.1f, map.Size * 1.45f); edYaw = 0; edPitch = -0.62f;
             screen = Screen.Editor; IsMouseVisible = true; zoom = 0;
             EdRebuild(false);
@@ -78,7 +80,7 @@ namespace PineappleMadhouse
         {
             edLevel = new Level(edMap);
             ShowLevel(edLevel);
-            if (changed) edDirty = true;
+            if (changed) { edDirty = true; edConfirm = null; }
             if (edSel >= edMap.Pieces.Count) edSel = -1;
         }
 
@@ -103,7 +105,7 @@ namespace PineappleMadhouse
 
         void EdSave()
         {
-            try { string path = MapLibrary.Save(edMap); edDirty = false; EdSay("SAVED " + path); }
+            try { string path = MapLibrary.Save(edMap); edDirty = false; edConfirm = null; EdSay("SAVED " + path); }
             catch (Exception ex) { EdSay("COULD NOT SAVE: " + ex.Message.ToUpperInvariant()); }
         }
 
@@ -117,8 +119,23 @@ namespace PineappleMadhouse
             catch (Exception) { EdSay("YOUR MAPS ARE IN " + MapLibrary.UserDir); edMenu = false; }
         }
 
+        /// <summary>
+        /// True when an action that replaces the map may go ahead: nothing is unsaved, or this is the
+        /// second click on the same button. The first click only warns.
+        /// </summary>
+        bool EdConfirm(string action)
+        {
+            if (!edDirty || edConfirm == action) { edConfirm = null; return true; }
+            edConfirm = action;
+            EdSay("UNSAVED CHANGES! SAVE FIRST, OR CLICK AGAIN TO THROW THEM AWAY.");
+            return false;
+        }
+
+        static string OpenKey(MapLibrary.Entry e) => "open:" + (e.Path ?? e.Name);
+
         void EdLoad(MapLibrary.Entry e)
         {
+            if (!EdConfirm(OpenKey(e))) return;
             try
             {
                 var m = MapLibrary.Load(e);
@@ -130,12 +147,32 @@ namespace PineappleMadhouse
 
         void EdNew()
         {
+            if (!EdConfirm("new")) return;
             EdPush();
             edMap = new MapData { Name = "UNTITLED", Symmetry = Symmetry.Rotate4, Size = 24, WallHeight = 7 };
             edMap.Pieces.Add(new Piece { Type = PieceType.Spawn, Pos = new Vector3(12, 0, 12) });
             edMap.Pieces.Add(new Piece { Type = PieceType.Spawn, Pos = new Vector3(4, 0, 16) });
             edSel = -1; EdRebuild(false); edDirty = false; edMenu = false;
             EdSay("NEW MAP. IT STARTS WITH 8 SPAWNS.");
+        }
+
+        /// <summary>
+        /// Closing the window (the X button or Alt+F4) with unsaved map changes is stopped once, with a
+        /// warning, so a stray click doesn't throw away an evening's work. Closing again quits.
+        /// </summary>
+        protected override void OnExiting(object sender, ExitingEventArgs args)
+        {
+            bool editing = edMap != null && (screen == Screen.Editor || testingMap);
+            if (editing && edDirty && demoPath == null && edConfirm != "quit")
+            {
+                args.Cancel = true;
+                if (testingMap) LeaveToMenu();
+                edMenu = false; edConfirm = "quit";
+                EdSay("UNSAVED CHANGES! CTRL+S SAVES. CLOSE AGAIN TO QUIT ANYWAY.");
+                return;
+            }
+            SaveSettings();
+            base.OnExiting(sender, args);
         }
 
         void EditorTextInput(char c)
@@ -187,7 +224,7 @@ namespace PineappleMadhouse
         void UpdateEditor(float dt)
         {
             edStatusT = Math.Max(0, edStatusT - dt);
-            if (Pressed(Keys.Escape)) { edMenu = !edMenu; edNameFocus = false; edConfirmExit = false; if (edMenu) edMaps = MapLibrary.List(); }
+            if (Pressed(Keys.Escape)) { edMenu = !edMenu; edNameFocus = false; edConfirm = null; if (edMenu) edMaps = MapLibrary.List(); }
             if (edMenu) { EdEndLook(); return; }
 
             // Camera: hold the right mouse button to look around, WASD to fly, E and Q (or Space and C) for up and down.
@@ -333,8 +370,17 @@ namespace PineappleMadhouse
             return BlockTiles[((i < 0 ? 0 : i + step) % BlockTiles.Length + BlockTiles.Length) % BlockTiles.Length];
         }
 
+        /// <summary>False (and says why) when the map already has as many pieces as a map may have.</summary>
+        bool EdRoom()
+        {
+            if (edMap.Pieces.Count < MapData.MaxPieces) return true;
+            EdSay("THIS MAP IS FULL (" + MapData.MaxPieces + " PIECES). DELETE SOMETHING FIRST.");
+            return false;
+        }
+
         void EdDuplicate()
         {
+            if (!EdRoom()) return;
             EdPush();
             Piece p = EdSelected.Clone();
             Vector3 right = NearestAxis(Tuning.Right(edYaw));
@@ -415,6 +461,7 @@ namespace PineappleMadhouse
                 {
                     var p = new Piece { Type = edTool == Tool.Pad ? PieceType.Pad : edTool == Tool.Spawn ? PieceType.Spawn : PieceType.Decor, Pos = edCursor, Kind = edDecor };
                     if (p.Type == PieceType.Decor && p.Kind == 3) p.Pos += new Vector3(0, 8, 0); // the big pineapple floats
+                    if (!EdRoom()) break;
                     EdPush(); edMap.Pieces.Add(p); edSel = edMap.Pieces.Count - 1; EdRebuild();
                     break;
                 }
@@ -439,6 +486,7 @@ namespace PineappleMadhouse
 
         void EdPlaceSolid()
         {
+            if (!EdRoom()) return;
             EdPush(); edMap.Pieces.Add(EdDraftSolid()); edSel = edMap.Pieces.Count - 1; EdRebuild();
         }
 
@@ -786,17 +834,18 @@ namespace PineappleMadhouse
             for (int i = 0; i < listRows; i++)
             {
                 var e = edMaps[i];
-                string label = e.Name + (e.BuiltIn ? "  (BUILT IN)" : e.User ? "" : "  (SHIPPED)");
+                string label = edConfirm == OpenKey(e) ? "UNSAVED! CLICK AGAIN TO OPEN " + e.Name
+                             : e.Name + (e.BuiltIn ? "  (BUILT IN)" : e.User ? "" : "  (SHIPPED)");
                 if (SmallButton(new Rectangle(x, y, w, 14 * u), label)) pending = () => EdLoad(e);
                 y += 16 * u;
             }
-            if (SmallButton(new Rectangle(x, y, w, 14 * u), "+ NEW EMPTY MAP")) pending = EdNew;
+            if (SmallButton(new Rectangle(x, y, w, 14 * u), edConfirm == "new" ? "UNSAVED! CLICK AGAIN FOR A NEW MAP" : "+ NEW EMPTY MAP")) pending = EdNew;
             y += 24 * u;
 
             if (SmallButton(new Rectangle(x, y, hw, h), "BACK TO EDITING")) pending = () => edMenu = false;
-            string exit = edConfirmExit ? "UNSAVED! CLICK AGAIN" : "EXIT TO MAIN MENU";
+            string exit = edConfirm == "exit" ? "UNSAVED! CLICK AGAIN" : "EXIT TO MAIN MENU";
             if (SmallButton(new Rectangle(x + hw + 4 * u, y, hw, h), exit))
-                pending = () => { if (edDirty && !edConfirmExit) edConfirmExit = true; else ExitEditor(); };
+                pending = () => { if (EdConfirm("exit")) ExitEditor(); };
         }
     }
 }

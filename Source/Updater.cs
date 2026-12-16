@@ -18,6 +18,22 @@ namespace PineappleMadhouse
             var v = typeof(GameVersion).Assembly.GetName().Version;
             return v == null ? "0.0.0" : v.Major + "." + v.Minor + "." + v.Build;
         }
+
+        /// <summary>Negative when a is older than b, positive when newer, 0 when the same or unreadable.</summary>
+        public static int Compare(string a, string b)
+        {
+            if (Version.TryParse(a ?? "", out var va) && Version.TryParse(b ?? "", out var vb)) return va.CompareTo(vb);
+            return string.CompareOrdinal(a ?? "", b ?? "");
+        }
+
+        /// <summary>What a guest is told when the host turns them away for being on another version.</summary>
+        public static string MismatchMessage(string host, string mine)
+        {
+            int c = Compare(mine, host);
+            if (c < 0) return "YOUR GAME IS OUT OF DATE (" + mine + "). THE HOST IS ON VERSION " + host + ". RESTART THE GAME TO UPDATE, THEN JOIN AGAIN.";
+            if (c > 0) return "THE HOST IS ON VERSION " + host + ", OLDER THAN YOURS (" + mine + "). THE HOST NEEDS TO RESTART THEIR GAME TO UPDATE.";
+            return "THE HOST IS ON VERSION " + host + ", YOU ARE ON " + mine + ". UPDATE BOTH AND TRY AGAIN.";
+        }
     }
 
     /// <summary>

@@ -37,7 +37,9 @@ Strafing in the air while turning builds speed, the way it does in the old arena
 
 ### Multiplayer
 
-One player picks **Host a game**. Everyone else types that player's address and picks **Join a game**. The host's menu (Esc) shows the addresses to hand out. The game uses UDP port 27015, so playing over the internet means forwarding that port on the host's router, or using a VPN such as Tailscale or ZeroTier.
+One player picks **Host a game**. Everyone else types that player's address and picks **Join a game**. The host's menu (Esc) shows the addresses to hand out. The game uses UDP port 27015. When you host, the game asks your router to open that port by itself (UPnP or NAT-PMP, `Source/PortForward.cs`), and the Esc menu says whether it worked and which internet address friends should use. If the router won't, forward UDP 27015 to the host by hand, or use a VPN such as Tailscale or ZeroTier. `--no-upnp` turns the automatic try off.
+
+Your name, the last address you joined and the volume sliders (**Options**) are kept in `%APPDATA%/PineappleMadhouse/settings.json`.
 
 Bots fill empty slots when the host adds them, and a bot gives up its slot when a real player joins a full game. There is no timer or score limit yet. The host ends the match with **End game**, which shows the final scoreboard to everyone, and can then start a new one.
 

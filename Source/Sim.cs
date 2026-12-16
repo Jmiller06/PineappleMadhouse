@@ -390,13 +390,30 @@ namespace PineappleMadhouse
     {
         readonly Random rng;
         Vector3 wander; float repick, strafe, strafeTimer, jumpTimer, aimTime, reaction, reload, swingCd, stuck;
-        bool loaded = true;
-        Vector3 lastPos;
+        bool loaded = true, careful;
+        Vector3 lastPos, targetLast;
+        int targetId = -1;
+
+        // How human the bots are. Slower to spot you and to turn than a person on a mouse, and they only
+        // go for the head when they've had time to line the shot up.
+        public const float TurnRate = 4.5f;                 // radians a second
+        public const float SpotMin = 0.8f, SpotMax = 1.4f;  // seconds from seeing someone to the first shot
+        public const float NextMin = 0.6f, NextMax = 1.2f;  // seconds between shots at the same target
+        public const float CarefulChance = 0.3f;            // chance a shot is a slow, lined-up one
+        public const float CarefulExtra = 1.0f;             // extra seconds a careful shot takes
+        public const float RushedHead = 0.04f, CarefulHead = 0.35f;
 
         public BotBrain(Random r) { rng = r; }
         float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
 
-        public void OnSpawn() { loaded = true; reload = 0; aimTime = 0; repick = 0; reaction = R(0.5f, 1.0f); jumpTimer = R(1, 4); }
+        public void OnSpawn() { loaded = true; reload = 0; aimTime = 0; repick = 0; reaction = R(SpotMin, SpotMax); careful = false; targetId = -1; jumpTimer = R(1, 4); }
+
+        /// <summary>Sets up the wait before the next shot, sometimes taking extra time to line it up.</summary>
+        void NextShot(float min, float max)
+        {
+            careful = rng.NextDouble() < CarefulChance;
+            reaction = R(min, max) + (careful ? CarefulExtra : 0);
+        }
 
         public MoveInput Think(Match m, Player me, float dt)
         {
@@ -427,6 +444,12 @@ namespace PineappleMadhouse
                 if (d < best && m.Level.LineOfSight(eye, p.Pos + new Vector3(0, 1.2f, 0))) { best = d; target = p; }
             }
 
+            // A new target takes a moment to notice.
+            if (target == null) targetId = -1;
+            else if (target.Id != targetId) { targetId = target.Id; aimTime = 0; NextShot(SpotMin, SpotMax); targetLast = target.Pos; }
+            float targetSpeed = 0;
+            if (target != null && dt > 0) { targetSpeed = Vector3.Distance(target.Pos, targetLast) / dt; targetLast = target.Pos; }
+
             Vector3 moveDir = wander - me.Pos; moveDir.Y = 0;
             float wantYaw = Tuning.YawTo(moveDir);
             if (target != null)
@@ -453,16 +476,19 @@ namespace PineappleMadhouse
                     aimTime += dt;
                     if (loaded && aimTime > reaction && err < 0.15f)
                     {
-                        // Aim at the chest, sometimes the head, and miss a fair amount.
-                        Vector3 aim = target.Pos + new Vector3(0, rng.NextDouble() < 0.2 ? 1.62f : 1.2f, 0) - eye;
+                        // Aim at the chest. Only a lined-up shot goes for the head, and a moving target is harder to hit.
+                        bool head = rng.NextDouble() < (careful ? CarefulHead : RushedHead);
+                        // A rushed shot aims at the middle of the body, so a stray one rarely lands on the head.
+                        Vector3 aim = target.Pos + new Vector3(0, head ? 1.62f : careful ? 1.2f : 1.0f, 0) - eye;
                         aim.Normalize();
-                        float spread = 0.03f + 0.0006f * best;
-                        aim += new Vector3(R(-spread, spread), R(-spread, spread), R(-spread, spread));
+                        float spread = (0.03f + 0.0006f * best) * (careful ? 0.75f : 1.15f) * (1 + Math.Min(targetSpeed, 12f) / 12f * 0.6f);
+                        // Misses mostly go sideways (tracking a strafing target), less up and down.
+                        aim += new Vector3(R(-spread, spread), R(-spread, spread) * 0.6f, R(-spread, spread));
                         aim.Normalize();
                         Player hit = Hitbox.Trace(m.Level, m.Players, me.Id, eye, aim, false, out HitZone zone, out Vector3 end);
                         m.HandleShot(me, eye, end, hit?.Id ?? -1, zone);
                         loaded = false; reload = Tuning.ReloadTime + R(0.2f, 0.9f);
-                        aimTime = 0; reaction = R(0.35f, 0.9f);
+                        aimTime = 0; NextShot(NextMin, NextMax);
                     }
                 }
             }
@@ -470,7 +496,7 @@ namespace PineappleMadhouse
 
             // Turn toward where we want to look, at a limited rate.
             float diff = MathHelper.WrapAngle(wantYaw - me.Yaw);
-            me.Yaw = MathHelper.WrapAngle(me.Yaw + MathHelper.Clamp(diff, -7f * dt, 7f * dt));
+            me.Yaw = MathHelper.WrapAngle(me.Yaw + MathHelper.Clamp(diff, -TurnRate * dt, TurnRate * dt));
 
             if (moveDir.LengthSquared() > 0.01f)
             {
