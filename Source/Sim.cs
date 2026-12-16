@@ -1,0 +1,485 @@
+using System;
+using System.Collections.Generic;
+using Microsoft.Xna.Framework;
+
+namespace PineappleMadhouse
+{
+    public enum Weapon : byte { Rifle, Shillelagh }
+    public enum HitZone : byte { None, Head, Chest, Limb }
+    public enum KillKind : byte { Headshot, Rifle, Bonk, Backstab }
+    public enum EvType : byte { Shot, Swing, Hurt, Kill }
+
+    public struct GameEvent
+    {
+        public EvType Type; public int A, B; public byte Kind; public Vector3 P1, P2;
+    }
+
+    public static class Tuning
+    {
+        public const int MaxPlayers = 8;
+        public const int Port = 27015;
+        // Body
+        public const float HalfW = 0.35f, Height = 1.8f, Eye = 1.62f, StepUp = 0.55f;
+        // Movement
+        public const float Gravity = 22f, JumpVel = 8.2f, GroundSpeed = 8.5f, GroundAccel = 11f, Friction = 7f;
+        public const float AirCap = 1.2f, AirAccel = 12f, DashSpeed = 16f, DashCooldown = 1.5f, MaxSpeed = 32f;
+        // Rifle: one round in the chamber, no magazine.
+        public const float ReloadTime = 1.1f;
+        public const int HeadDamage = 100, ChestDamage = 50, LimbDamage = 25;
+        // Shillelagh
+        public const float SwingTime = 0.55f, MeleeRange = 2.5f;
+        public const int BonkDamage = 50, BackBonkDamage = 100;
+        public const float RespawnTime = 2.5f;
+
+        public static Vector3 Forward(float yaw) => new Vector3(-(float)Math.Sin(yaw), 0, -(float)Math.Cos(yaw));
+        public static Vector3 Right(float yaw) => new Vector3((float)Math.Cos(yaw), 0, -(float)Math.Sin(yaw));
+        public static Vector3 Look(float yaw, float pitch)
+        {
+            float cp = (float)Math.Cos(pitch);
+            return new Vector3(-(float)Math.Sin(yaw) * cp, (float)Math.Sin(pitch), -(float)Math.Cos(yaw) * cp);
+        }
+        public static float YawTo(Vector3 d) => (float)Math.Atan2(-d.X, -d.Z);
+        public static int RifleDamage(HitZone z) => z == HitZone.Head ? HeadDamage : z == HitZone.Chest ? ChestDamage : z == HitZone.Limb ? LimbDamage : 0;
+    }
+
+    public class Player
+    {
+        public int Id; public string Name = "?"; public bool IsBot;
+        public Vector3 Pos; public float Yaw, Pitch;
+        public int Health = 100; public bool Alive = true; public Weapon Weapon;
+        public int Kills, Deaths; public byte SpawnSeq;
+        // Presentation only
+        public Vector3 RenderPos; public float RenderYaw, WalkPhase, SwingAnim; public bool Seen;
+        // Host only
+        public float RespawnTimer, LastShot = -10, LastSwing = -10;
+        public Mover Mover; public BotBrain Brain; public object Peer;
+
+        public Vector3 EyePos => Pos + new Vector3(0, Tuning.Eye, 0);
+    }
+
+    public static class Hitbox
+    {
+        /// <summary>Tests a ray against a player standing at feet. Head beats chest beats everything else.</summary>
+        public static HitZone RayTest(Vector3 feet, Vector3 o, Vector3 d, out float t)
+        {
+            t = float.MaxValue;
+            Vector3 c = feet + new Vector3(0, 1.62f, 0);
+            Vector3 oc = o - c; float b = Vector3.Dot(oc, d), cc = oc.LengthSquared() - 0.27f * 0.27f, disc = b * b - cc;
+            if (disc >= 0) { float th = -b - (float)Math.Sqrt(disc); if (th >= 0) { t = th; return HitZone.Head; } }
+            if (Level.RayBox(o, d, feet + new Vector3(-0.3f, 1.0f, -0.3f), feet + new Vector3(0.3f, 1.38f, 0.3f), out float tc, out _)) { t = tc; return HitZone.Chest; }
+            if (Level.RayBox(o, d, feet + new Vector3(-0.38f, 0, -0.38f), feet + new Vector3(0.38f, 1.45f, 0.38f), out float tb, out _)) { t = tb; return HitZone.Limb; }
+            return HitZone.None;
+        }
+
+        /// <summary>Finds what a shot hits: the nearest player in front of the nearest wall.</summary>
+        public static Player Trace(Level level, IList<Player> players, int shooterId, Vector3 o, Vector3 d, bool useRenderPos, out HitZone zone, out Vector3 end)
+        {
+            level.Raycast(o, d, 300f, out float tWall);
+            Player best = null; zone = HitZone.None; float bestT = tWall;
+            for (int i = 0; i < players.Count; i++)
+            {
+                Player p = players[i];
+                if (p.Id == shooterId || !p.Alive) continue;
+                HitZone z = RayTest(useRenderPos ? p.RenderPos : p.Pos, o, d, out float t);
+                if (z != HitZone.None && t < bestT) { bestT = t; best = p; zone = z; }
+            }
+            end = o + d * bestT;
+            return best;
+        }
+    }
+
+    public struct MoveInput
+    {
+        public float Right, Fwd, Yaw, SpeedMul;
+        public bool Jump, JumpPressed, Dash;
+    }
+
+    /// <summary>Quake-flavoured movement: air strafing, bunny hopping, a double jump and a dash.</summary>
+    public class Mover
+    {
+        public Vector3 Pos, Vel;
+        public bool Grounded;
+        public int AirJumps = 1;
+        public float DashCd;
+        public bool JustJumped, JustDashed, JustPadded, JustLanded;
+
+        public void Reset(Vector3 pos) { Pos = pos; Vel = Vector3.Zero; Grounded = false; AirJumps = 1; DashCd = 0; }
+
+        public float HorizSpeed => (float)Math.Sqrt(Vel.X * Vel.X + Vel.Z * Vel.Z);
+
+        static void Accelerate(ref Vector3 vel, Vector3 dir, float wishSpeed, float cap, float accel, float dt)
+        {
+            float add = Math.Min(wishSpeed, cap) - Vector3.Dot(vel, dir);
+            if (add <= 0) return;
+            vel += dir * Math.Min(accel * wishSpeed * dt, add);
+        }
+
+        public void Step(Level lvl, MoveInput inp, float dt)
+        {
+            JustJumped = JustDashed = JustPadded = JustLanded = false;
+            if (dt <= 0) return;
+            DashCd = Math.Max(0, DashCd - dt);
+            float mul = inp.SpeedMul <= 0 ? 1 : inp.SpeedMul;
+            Vector3 wish = Tuning.Forward(inp.Yaw) * inp.Fwd + Tuning.Right(inp.Yaw) * inp.Right;
+            bool hasWish = wish.LengthSquared() > 1e-4f;
+            if (hasWish) wish.Normalize();
+            float wishSpeed = hasWish ? Tuning.GroundSpeed * mul : 0;
+            bool wasGrounded = Grounded;
+
+            if (Grounded)
+            {
+                Vel.Y = 0;
+                if (inp.Jump)
+                {
+                    // Jumping skips friction for this frame, so holding jump keeps your speed (bunny hop).
+                    Vel.Y = Tuning.JumpVel; Grounded = false; JustJumped = true;
+                    if (hasWish) Accelerate(ref Vel, wish, wishSpeed, Tuning.AirCap, Tuning.AirAccel, dt);
+                }
+                else
+                {
+                    float sp = HorizSpeed;
+                    if (sp > 0)
+                    {
+                        float drop = Math.Max(sp, 2f) * Tuning.Friction * dt;
+                        float k = Math.Max(0, sp - drop) / sp;
+                        Vel.X *= k; Vel.Z *= k;
+                    }
+                    if (hasWish) Accelerate(ref Vel, wish, wishSpeed, wishSpeed, Tuning.GroundAccel, dt);
+                }
+            }
+            else
+            {
+                if (inp.JumpPressed && AirJumps > 0)
+                {
+                    AirJumps--; Vel.Y = Tuning.JumpVel; JustJumped = true;
+                    // A double jump also lets you redirect a little.
+                    if (hasWish) { float sp = HorizSpeed; Vector3 h = new Vector3(Vel.X, 0, Vel.Z) * 0.5f + wish * Math.Max(sp, 4f) * 0.5f; Vel.X = h.X; Vel.Z = h.Z; }
+                }
+                if (hasWish) Accelerate(ref Vel, wish, wishSpeed, Tuning.AirCap, Tuning.AirAccel, dt);
+                Vel.Y -= Tuning.Gravity * dt;
+            }
+
+            if (inp.Dash && DashCd <= 0)
+            {
+                Vector3 dir = hasWish ? wish : Tuning.Forward(inp.Yaw);
+                float sp = Math.Max(HorizSpeed, Tuning.DashSpeed);
+                Vel.X = dir.X * sp; Vel.Z = dir.Z * sp;
+                if (Vel.Y < 2.5f) Vel.Y = 2.5f;
+                Grounded = false; DashCd = Tuning.DashCooldown; JustDashed = true;
+            }
+
+            float hs = HorizSpeed;
+            if (hs > Tuning.MaxSpeed) { Vel.X *= Tuning.MaxSpeed / hs; Vel.Z *= Tuning.MaxSpeed / hs; }
+            if (Vel.Y < -50) Vel.Y = -50;
+
+            int steps = Math.Max(1, (int)Math.Ceiling(Vel.Length() * dt / 0.2f));
+            float sub = dt / steps;
+            for (int i = 0; i < steps; i++)
+            {
+                MoveHoriz(lvl, Vel.X * sub, true);
+                MoveHoriz(lvl, Vel.Z * sub, false);
+                MoveVert(lvl, Vel.Y * sub, wasGrounded && !JustJumped && !JustDashed);
+            }
+
+            if (Grounded)
+            {
+                if (!wasGrounded) JustLanded = true;
+                AirJumps = 1;
+                for (int i = 0; i < lvl.Pads.Count; i++)
+                {
+                    Pad p = lvl.Pads[i];
+                    if (Math.Abs(Pos.X - p.X) < p.Half && Math.Abs(Pos.Z - p.Z) < p.Half && Math.Abs(Pos.Y - p.Y) < 0.15f)
+                    { Vel.Y = p.Boost; Grounded = false; JustPadded = true; }
+                }
+            }
+        }
+
+        void MoveHoriz(Level lvl, float d, bool xAxis)
+        {
+            if (d == 0) return;
+            Vector3 old = Pos, np = Pos;
+            if (xAxis) np.X += d; else np.Z += d;
+            if (lvl.Collide(np, out Box hit))
+            {
+                // Low enough to step onto?
+                if (hit.Max.Y - Pos.Y <= Tuning.StepUp)
+                {
+                    Vector3 up = np; up.Y = hit.Max.Y + 0.001f;
+                    if (!lvl.Collides(up)) { Pos = up; return; }
+                }
+                // Otherwise slide up flush against it.
+                const float e = 0.001f;
+                if (xAxis) np.X = d > 0 ? hit.Min.X - Tuning.HalfW - e : hit.Max.X + Tuning.HalfW + e;
+                else np.Z = d > 0 ? hit.Min.Z - Tuning.HalfW - e : hit.Max.Z + Tuning.HalfW + e;
+                if (xAxis) Vel.X = 0; else Vel.Z = 0;
+                if (lvl.Collides(np)) return;
+            }
+            float rh = lvl.RampHeight(np.X, np.Z, np.Y);
+            if (rh > np.Y + Tuning.StepUp)
+            {
+                // The tall side of a ramp is a wall.
+                if (xAxis) Vel.X = 0; else Vel.Z = 0;
+                Pos = old; return;
+            }
+            if (rh > np.Y)
+            {
+                Vector3 up = np; up.Y = rh;
+                if (lvl.Collides(up)) { Pos = old; return; }
+                np = up;
+                if (Vel.Y <= 0) Grounded = true;
+            }
+            Pos = np;
+        }
+
+        void MoveVert(Level lvl, float d, bool stick)
+        {
+            Vector3 np = Pos; np.Y += d;
+            for (int k = 0; k < 4 && lvl.Collide(np, out Box hit); k++)
+            {
+                if (d <= 0) np.Y = hit.Max.Y; else np.Y = hit.Min.Y - Tuning.Height - 0.001f;
+                Vel.Y = 0;
+            }
+            float rh = lvl.RampHeight(np.X, np.Z, np.Y);
+            if (np.Y < rh) { np.Y = rh; if (Vel.Y < 0) Vel.Y = 0; }
+            Pos = np;
+            Grounded = false;
+            if (Vel.Y <= 0)
+            {
+                float gap = Pos.Y - lvl.FloorBelow(Pos);
+                if (gap <= 0.03f || (stick && gap <= 0.4f)) { Pos.Y -= Math.Max(0, gap); Vel.Y = 0; Grounded = true; }
+            }
+        }
+    }
+
+    /// <summary>The host's authoritative game state: health, kills, respawns and bots.</summary>
+    public class Match
+    {
+        public readonly Level Level;
+        public readonly List<Player> Players = new List<Player>();
+        public readonly List<GameEvent> Events = new List<GameEvent>();
+        public bool Ended;
+        public float Time;
+        public readonly Random Rng;
+
+        static readonly string[] BotNames = { "SIR BONKSALOT", "COL. MANGO", "DJ FLAMINGO", "TIKI TIM", "COCONUT CARL", "LADY GUAVA", "BARON FRUIT", "CAPTAIN CRATE", "PINA COLLIDER", "DUCK NORRIS", "MR. WHIFFY", "LEAFY GREG" };
+
+        public Match(Level level, int seed = 0) { Level = level; Rng = seed == 0 ? new Random() : new Random(seed); }
+
+        public Player Find(int id) { for (int i = 0; i < Players.Count; i++) if (Players[i].Id == id) return Players[i]; return null; }
+        public int BotCount { get { int n = 0; foreach (var p in Players) if (p.IsBot) n++; return n; } }
+
+        public Player AddPlayer(string name, bool isBot)
+        {
+            if (Players.Count >= Tuning.MaxPlayers) return null;
+            int id = 0; while (Find(id) != null) id++;
+            var p = new Player { Id = id, Name = name, IsBot = isBot, SpawnSeq = (byte)Rng.Next(0, 200) };
+            if (isBot) { p.Mover = new Mover(); p.Brain = new BotBrain(Rng); }
+            Players.Add(p);
+            Spawn(p);
+            return p;
+        }
+
+        public void RemovePlayer(Player p) { Players.Remove(p); }
+
+        public Player AddBot()
+        {
+            string name = null;
+            for (int tries = 0; tries < 40 && name == null; tries++)
+            {
+                string n = BotNames[Rng.Next(BotNames.Length)];
+                bool used = false; foreach (var q in Players) if (q.Name == n) used = true;
+                if (!used) name = n;
+            }
+            return AddPlayer(name ?? "BOT " + Rng.Next(100), true);
+        }
+
+        public bool RemoveBot()
+        {
+            for (int i = Players.Count - 1; i >= 0; i--) if (Players[i].IsBot) { Players.RemoveAt(i); return true; }
+            return false;
+        }
+
+        public void Spawn(Player p)
+        {
+            SpawnPoint best = Level.Spawns[0]; float bestScore = -1;
+            foreach (var s in Level.Spawns)
+            {
+                float near = 1000;
+                foreach (var q in Players) if (q != p && q.Alive) near = Math.Min(near, Vector3.Distance(q.Pos, s.Pos));
+                float score = near + (float)Rng.NextDouble() * 4f;
+                if (score > bestScore) { bestScore = score; best = s; }
+            }
+            p.Pos = best.Pos; p.Yaw = best.Yaw; p.Pitch = 0; p.Health = 100; p.Alive = true; p.SpawnSeq++;
+            p.Weapon = Weapon.Rifle;
+            p.Mover?.Reset(p.Pos);
+            p.Brain?.OnSpawn();
+        }
+
+        public void Tick(float dt)
+        {
+            Time += dt;
+            if (Ended) return;
+            for (int i = 0; i < Players.Count; i++)
+            {
+                Player p = Players[i];
+                if (!p.Alive)
+                {
+                    p.RespawnTimer -= dt;
+                    if (p.RespawnTimer <= 0) Spawn(p);
+                    continue;
+                }
+                if (p.Pos.Y < -15) { Spawn(p); continue; }
+                if (p.IsBot)
+                {
+                    MoveInput inp = p.Brain.Think(this, p, dt);
+                    p.Mover.Step(Level, inp, dt);
+                    p.Pos = p.Mover.Pos;
+                }
+            }
+        }
+
+        public void HandleShot(Player shooter, Vector3 from, Vector3 to, int victimId, HitZone zone)
+        {
+            if (Ended || shooter == null || !shooter.Alive) return;
+            if (Time - shooter.LastShot < Tuning.ReloadTime * 0.8f) return; // nobody reloads that fast
+            shooter.LastShot = Time;
+            Events.Add(new GameEvent { Type = EvType.Shot, A = shooter.Id, P1 = from, P2 = to });
+            Player v = Find(victimId);
+            if (v == null || v == shooter || !v.Alive || zone == HitZone.None) return;
+            // Light sanity check on what the shooter claims: the shot has to end near the victim.
+            if (Vector3.Distance(to, v.Pos + new Vector3(0, 1, 0)) > 4f) return;
+            Damage(v, shooter, Tuning.RifleDamage(zone), zone == HitZone.Head ? KillKind.Headshot : KillKind.Rifle);
+        }
+
+        public void HandleSwing(Player attacker, int victimId)
+        {
+            if (Ended || attacker == null || !attacker.Alive) return;
+            if (Time - attacker.LastSwing < Tuning.SwingTime * 0.8f) return;
+            attacker.LastSwing = Time;
+            Events.Add(new GameEvent { Type = EvType.Swing, A = attacker.Id });
+            Player v = Find(victimId);
+            if (v == null || v == attacker || !v.Alive) return;
+            Vector3 d = v.Pos - attacker.Pos;
+            if (d.Length() > Tuning.MeleeRange + 2f) return;
+            d.Y = 0;
+            bool back = d.LengthSquared() > 1e-4f && Vector3.Dot(Tuning.Forward(v.Yaw), Vector3.Normalize(d)) > 0.25f;
+            Damage(v, attacker, back ? Tuning.BackBonkDamage : Tuning.BonkDamage, back ? KillKind.Backstab : KillKind.Bonk);
+        }
+
+        void Damage(Player v, Player attacker, int amount, KillKind kind)
+        {
+            v.Health = Math.Max(0, v.Health - amount);
+            Events.Add(new GameEvent { Type = EvType.Hurt, A = v.Id, B = attacker.Id, Kind = (byte)Math.Min(255, amount), P1 = v.Pos });
+            if (v.Health > 0) return;
+            v.Alive = false; v.Deaths++; v.RespawnTimer = Tuning.RespawnTime; attacker.Kills++;
+            Events.Add(new GameEvent { Type = EvType.Kill, A = attacker.Id, B = v.Id, Kind = (byte)kind, P1 = v.Pos });
+        }
+
+        public void EndGame() { Ended = true; }
+
+        public void Restart()
+        {
+            Ended = false;
+            foreach (var p in Players) { p.Kills = 0; p.Deaths = 0; p.Alive = false; }
+            foreach (var p in Players) Spawn(p);
+        }
+    }
+
+    /// <summary>Deliberately dim: wanders at random, shoots at range, charges in with the stick up close.</summary>
+    public class BotBrain
+    {
+        readonly Random rng;
+        Vector3 wander; float repick, strafe, strafeTimer, jumpTimer, aimTime, reaction, reload, swingCd, stuck;
+        bool loaded = true;
+        Vector3 lastPos;
+
+        public BotBrain(Random r) { rng = r; }
+        float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
+
+        public void OnSpawn() { loaded = true; reload = 0; aimTime = 0; repick = 0; reaction = R(0.5f, 1.0f); jumpTimer = R(1, 4); }
+
+        public MoveInput Think(Match m, Player me, float dt)
+        {
+            var inp = new MoveInput { SpeedMul = 0.85f };
+            repick -= dt; strafeTimer -= dt; jumpTimer -= dt; swingCd -= dt;
+            if (!loaded) { reload -= dt; if (reload <= 0) loaded = true; }
+
+            Vector3 flat = me.Pos - wander; flat.Y = 0;
+            if (repick <= 0 || flat.Length() < 1.5f)
+            {
+                wander = new Vector3(R(-21, 21), 0, R(-21, 21)); repick = R(2f, 5f);
+            }
+            if (strafeTimer <= 0) { strafe = rng.Next(3) - 1; strafeTimer = R(0.4f, 1.4f); }
+
+            // Stuck against something? Pick somewhere else and hop.
+            if (Vector3.Distance(me.Pos, lastPos) < 1.5f * dt) stuck += dt; else stuck = 0;
+            lastPos = me.Pos;
+            if (stuck > 0.6f) { repick = 0; stuck = 0; inp.Jump = true; }
+
+            // Nearest visible enemy.
+            Player target = null; float best = 70f;
+            Vector3 eye = me.EyePos;
+            foreach (var p in m.Players)
+            {
+                if (p == me || !p.Alive) continue;
+                float d = Vector3.Distance(p.Pos, me.Pos);
+                if (d < best && m.Level.LineOfSight(eye, p.Pos + new Vector3(0, 1.2f, 0))) { best = d; target = p; }
+            }
+
+            Vector3 moveDir = wander - me.Pos; moveDir.Y = 0;
+            float wantYaw = Tuning.YawTo(moveDir);
+            if (target != null)
+            {
+                Vector3 to = target.Pos + new Vector3(0, 1.2f, 0) - eye;
+                wantYaw = Tuning.YawTo(to);
+                me.Pitch = (float)Math.Atan2(to.Y, Math.Sqrt(to.X * to.X + to.Z * to.Z));
+                float err = Math.Abs(MathHelper.WrapAngle(wantYaw - me.Yaw));
+                if (best < 7f)
+                {
+                    // Close: get the shillelagh out and run at them.
+                    me.Weapon = Weapon.Shillelagh;
+                    moveDir = target.Pos - me.Pos; moveDir.Y = 0;
+                    aimTime = 0;
+                    if (best < 2.1f && swingCd <= 0 && err < 0.5f)
+                    {
+                        swingCd = R(0.7f, 1.1f);
+                        m.HandleSwing(me, rng.NextDouble() < 0.8 ? target.Id : -1);
+                    }
+                }
+                else
+                {
+                    me.Weapon = Weapon.Rifle;
+                    aimTime += dt;
+                    if (loaded && aimTime > reaction && err < 0.15f)
+                    {
+                        // Aim at the chest, sometimes the head, and miss a fair amount.
+                        Vector3 aim = target.Pos + new Vector3(0, rng.NextDouble() < 0.2 ? 1.62f : 1.2f, 0) - eye;
+                        aim.Normalize();
+                        float spread = 0.03f + 0.0006f * best;
+                        aim += new Vector3(R(-spread, spread), R(-spread, spread), R(-spread, spread));
+                        aim.Normalize();
+                        Player hit = Hitbox.Trace(m.Level, m.Players, me.Id, eye, aim, false, out HitZone zone, out Vector3 end);
+                        m.HandleShot(me, eye, end, hit?.Id ?? -1, zone);
+                        loaded = false; reload = Tuning.ReloadTime + R(0.2f, 0.9f);
+                        aimTime = 0; reaction = R(0.35f, 0.9f);
+                    }
+                }
+            }
+            else { aimTime = 0; me.Pitch *= 0.9f; me.Weapon = Weapon.Rifle; }
+
+            // Turn toward where we want to look, at a limited rate.
+            float diff = MathHelper.WrapAngle(wantYaw - me.Yaw);
+            me.Yaw = MathHelper.WrapAngle(me.Yaw + MathHelper.Clamp(diff, -7f * dt, 7f * dt));
+
+            if (moveDir.LengthSquared() > 0.01f)
+            {
+                moveDir.Normalize();
+                inp.Fwd = Vector3.Dot(moveDir, Tuning.Forward(me.Yaw));
+                inp.Right = Vector3.Dot(moveDir, Tuning.Right(me.Yaw)) + strafe * 0.7f;
+            }
+            if (jumpTimer <= 0) { inp.Jump = true; inp.JumpPressed = true; jumpTimer = R(1.2f, 5f); }
+            inp.Yaw = me.Yaw;
+            return inp;
+        }
+    }
+}

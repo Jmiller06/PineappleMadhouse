@@ -1,0 +1,278 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using LiteNetLib;
+using LiteNetLib.Utils;
+using Microsoft.Xna.Framework;
+
+namespace PineappleMadhouse
+{
+    enum Msg : byte { Hello = 1, State, Fire, Swing, Welcome = 10, Snapshot, Event }
+
+    static class NetX
+    {
+        public const string Key = "pineapple-madhouse-1";
+        public static void Put(this NetDataWriter w, Vector3 v) { w.Put(v.X); w.Put(v.Y); w.Put(v.Z); }
+        public static Vector3 GetV3(this NetDataReader r) => new Vector3(r.GetFloat(), r.GetFloat(), r.GetFloat());
+        public static bool Finite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+        public static string CleanName(string n)
+        {
+            n = (n ?? "").Trim().ToUpperInvariant();
+            var sb = new System.Text.StringBuilder();
+            foreach (char c in n) if (c >= 32 && c < 96 && sb.Length < 14) sb.Append(c);
+            return sb.Length == 0 ? "PLAYER" : sb.ToString();
+        }
+    }
+
+    /// <summary>What the game talks to. The host and a joining client look the same from the outside.</summary>
+    public abstract class Session
+    {
+        public readonly Level Level = new Level();
+        public readonly Queue<GameEvent> Events = new Queue<GameEvent>();
+        public int LocalId = -1;
+        public string Error;          // set when the session is dead
+        public string Notice;         // non-fatal info for the HUD
+        public abstract bool IsHost { get; }
+        public abstract IList<Player> Players { get; }
+        public abstract bool Ended { get; }
+        public Player Local { get { var ps = Players; for (int i = 0; i < ps.Count; i++) if (ps[i].Id == LocalId) return ps[i]; return null; } }
+        public Player Find(int id) { var ps = Players; for (int i = 0; i < ps.Count; i++) if (ps[i].Id == id) return ps[i]; return null; }
+        public abstract void Update(float dt);
+        public abstract void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone);
+        public abstract void Swing(int victimId);
+        public abstract void Close();
+        public virtual void AddBot() { }
+        public virtual void RemoveBot() { }
+        public virtual void EndGame() { }
+        public virtual void Restart() { }
+    }
+
+    public class HostSession : Session
+    {
+        public readonly Match Match;
+        readonly NetManager net;
+        readonly NetDataWriter w = new NetDataWriter();
+        float sendTimer;
+
+        public override bool IsHost => true;
+        public override IList<Player> Players => Match.Players;
+        public override bool Ended => Match.Ended;
+
+        public HostSession(string name, int port, bool networked = true, int seed = 0)
+        {
+            Match = new Match(Level, seed);
+            LocalId = Match.AddPlayer(NetX.CleanName(name), false).Id;
+            if (!networked) return;
+            var l = new EventBasedNetListener();
+            l.ConnectionRequestEvent += req =>
+            {
+                int humans = Match.Players.Count - Match.BotCount;
+                if (humans < Tuning.MaxPlayers) req.AcceptIfKey(NetX.Key); else req.Reject();
+            };
+            l.PeerDisconnectedEvent += (peer, info) => { if (peer.Tag is Player p) Match.RemovePlayer(p); };
+            l.NetworkReceiveEvent += (peer, r, ch, dm) => { try { Receive(peer, r); } catch (Exception) { peer.Disconnect(); } };
+            net = new NetManager(l) { AutoRecycle = true, DisconnectTimeout = 8000 };
+            if (!net.Start(port)) { net = null; Notice = "PORT " + port + " IS BUSY - NOBODY CAN JOIN"; }
+        }
+
+        void Receive(NetPeer peer, NetDataReader r)
+        {
+            Msg m = (Msg)r.GetByte();
+            Player p = peer.Tag as Player;
+            if (m == Msg.Hello)
+            {
+                if (p != null) return;
+                // Bots only fill empty slots, so one makes way for a real player.
+                if (Match.Players.Count >= Tuning.MaxPlayers) Match.RemoveBot();
+                p = Match.AddPlayer(NetX.CleanName(r.GetString(32)), false);
+                if (p == null) { peer.Disconnect(); return; }
+                p.Peer = peer; peer.Tag = p;
+                w.Reset(); w.Put((byte)Msg.Welcome); w.Put((byte)p.Id);
+                peer.Send(w, DeliveryMethod.ReliableOrdered);
+                return;
+            }
+            if (p == null) return;
+            switch (m)
+            {
+                case Msg.State:
+                {
+                    byte seq = r.GetByte(); Vector3 pos = r.GetV3(); float yaw = r.GetFloat(), pitch = r.GetFloat(); byte wpn = r.GetByte();
+                    if (seq != p.SpawnSeq || !p.Alive || !NetX.Finite(pos) || !float.IsFinite(yaw) || !float.IsFinite(pitch)) break;
+                    p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = wpn == 1 ? Weapon.Shillelagh : Weapon.Rifle;
+                    break;
+                }
+                case Msg.Fire:
+                {
+                    Vector3 from = r.GetV3(), to = r.GetV3(); int victim = r.GetSByte(); HitZone zone = (HitZone)r.GetByte();
+                    if (NetX.Finite(from) && NetX.Finite(to) && zone <= HitZone.Limb) Match.HandleShot(p, from, to, victim, zone);
+                    break;
+                }
+                case Msg.Swing:
+                    Match.HandleSwing(p, r.GetSByte());
+                    break;
+            }
+        }
+
+        public override void Update(float dt)
+        {
+            net?.PollEvents();
+            Match.Tick(dt);
+            foreach (var e in Match.Events)
+            {
+                Events.Enqueue(e);
+                if (net == null) continue;
+                w.Reset(); w.Put((byte)Msg.Event); w.Put((byte)e.Type); w.Put((sbyte)e.A); w.Put((sbyte)e.B); w.Put(e.Kind); w.Put(e.P1); w.Put(e.P2);
+                net.SendToAll(w, DeliveryMethod.ReliableOrdered);
+            }
+            Match.Events.Clear();
+
+            sendTimer -= dt;
+            if (net != null && sendTimer <= 0 && net.ConnectedPeersCount > 0)
+            {
+                sendTimer = 1f / 30f;
+                w.Reset(); w.Put((byte)Msg.Snapshot); w.Put(Match.Ended); w.Put((byte)Match.Players.Count);
+                foreach (var p in Match.Players)
+                {
+                    w.Put((byte)p.Id); w.Put((byte)((p.Alive ? 1 : 0) | (p.IsBot ? 2 : 0) | ((int)p.Weapon << 2)));
+                    w.Put((byte)p.Health); w.Put((short)p.Kills); w.Put((short)p.Deaths); w.Put(p.SpawnSeq);
+                    w.Put(p.Pos); w.Put(p.Yaw); w.Put(p.Pitch); w.Put(p.Name, 16);
+                }
+                net.SendToAll(w, DeliveryMethod.Sequenced);
+            }
+        }
+
+        public override void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone) => Match.HandleShot(Local, from, to, victimId, zone);
+        public override void Swing(int victimId) => Match.HandleSwing(Local, victimId);
+        public override void AddBot() { Match.AddBot(); }
+        public override void RemoveBot() { Match.RemoveBot(); }
+        public override void EndGame() { Match.EndGame(); }
+        public override void Restart() { Match.Restart(); }
+        public override void Close() { net?.Stop(); }
+
+        /// <summary>Addresses other players on the same network can type in to join.</summary>
+        public static string LocalAddresses()
+        {
+            var list = new List<string>();
+            try
+            {
+                foreach (var a in Dns.GetHostAddresses(Dns.GetHostName()))
+                    if (a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a)) list.Add(a.ToString());
+            }
+            catch (Exception) { }
+            return list.Count == 0 ? "UNKNOWN" : string.Join("  ", list);
+        }
+    }
+
+    public class ClientSession : Session
+    {
+        readonly NetManager net;
+        readonly NetDataWriter w = new NetDataWriter();
+        readonly List<Player> players = new List<Player>();
+        readonly string name;
+        NetPeer server;
+        bool ended;
+        float sendTimer, waited;
+
+        public override bool IsHost => false;
+        public override IList<Player> Players => players;
+        public override bool Ended => ended;
+        public bool Ready => LocalId >= 0 && Local != null;
+
+        public ClientSession(string name, string address, int port)
+        {
+            this.name = NetX.CleanName(name);
+            var l = new EventBasedNetListener();
+            l.PeerConnectedEvent += peer =>
+            {
+                server = peer;
+                w.Reset(); w.Put((byte)Msg.Hello); w.Put(this.name, 32);
+                peer.Send(w, DeliveryMethod.ReliableOrdered);
+            };
+            l.PeerDisconnectedEvent += (peer, info) =>
+            {
+                Error = info.Reason == DisconnectReason.ConnectionRejected ? "THE GAME IS FULL"
+                      : info.Reason == DisconnectReason.ConnectionFailed ? "COULD NOT REACH THE HOST"
+                      : info.Reason == DisconnectReason.RemoteConnectionClose ? "THE HOST CLOSED THE GAME"
+                      : "LOST CONNECTION (" + info.Reason.ToString().ToUpperInvariant() + ")";
+            };
+            l.NetworkReceiveEvent += (peer, r, ch, dm) => { try { Receive(r); } catch (Exception) { } };
+            net = new NetManager(l) { AutoRecycle = true, DisconnectTimeout = 8000 };
+            try
+            {
+                if (!net.Start()) { Error = "COULD NOT OPEN A SOCKET"; return; }
+                net.Connect(address.Trim(), port, NetX.Key);
+            }
+            catch (Exception) { Error = "THAT ADDRESS DOES NOT LOOK RIGHT"; }
+        }
+
+        void Receive(NetDataReader r)
+        {
+            switch ((Msg)r.GetByte())
+            {
+                case Msg.Welcome: LocalId = r.GetByte(); break;
+                case Msg.Event:
+                    Events.Enqueue(new GameEvent { Type = (EvType)r.GetByte(), A = r.GetSByte(), B = r.GetSByte(), Kind = r.GetByte(), P1 = r.GetV3(), P2 = r.GetV3() });
+                    break;
+                case Msg.Snapshot:
+                {
+                    ended = r.GetBool();
+                    int n = r.GetByte();
+                    foreach (var p in players) p.Seen = false;
+                    for (int i = 0; i < n; i++)
+                    {
+                        int id = r.GetByte(); int flags = r.GetByte(); int health = r.GetByte(); int kills = r.GetShort(), deaths = r.GetShort();
+                        byte seq = r.GetByte(); Vector3 pos = r.GetV3(); float yaw = r.GetFloat(), pitch = r.GetFloat(); string nm = r.GetString(16);
+                        Player p = Find(id);
+                        bool fresh = p == null;
+                        if (fresh) { p = new Player { Id = id, SpawnSeq = (byte)(seq - 1), RenderPos = pos, RenderYaw = yaw }; players.Add(p); }
+                        p.Seen = true; p.Name = nm; p.Alive = (flags & 1) != 0; p.IsBot = (flags & 2) != 0; p.Health = health; p.Kills = kills; p.Deaths = deaths;
+                        if (id == LocalId)
+                        {
+                            // We own our own movement. The host only places us when we (re)spawn.
+                            if (seq != p.SpawnSeq) { p.Pos = pos; p.Yaw = yaw; p.Pitch = 0; p.Weapon = Weapon.Rifle; }
+                        }
+                        else
+                        {
+                            if (seq != p.SpawnSeq) p.RenderPos = pos;
+                            p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = (Weapon)((flags >> 2) & 1);
+                        }
+                        p.SpawnSeq = seq;
+                    }
+                    players.RemoveAll(p => !p.Seen);
+                    break;
+                }
+            }
+        }
+
+        public override void Update(float dt)
+        {
+            net.PollEvents();
+            if (!Ready && Error == null) { waited += dt; if (waited > 8f) Error = "COULD NOT REACH THE HOST"; }
+            sendTimer -= dt;
+            Player me = Local;
+            if (server != null && me != null && sendTimer <= 0)
+            {
+                sendTimer = 1f / 30f;
+                w.Reset(); w.Put((byte)Msg.State); w.Put(me.SpawnSeq); w.Put(me.Pos); w.Put(me.Yaw); w.Put(me.Pitch); w.Put((byte)me.Weapon);
+                server.Send(w, DeliveryMethod.Sequenced);
+            }
+        }
+
+        public override void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone)
+        {
+            if (server == null) return;
+            w.Reset(); w.Put((byte)Msg.Fire); w.Put(from); w.Put(to); w.Put((sbyte)victimId); w.Put((byte)zone);
+            server.Send(w, DeliveryMethod.ReliableOrdered);
+        }
+
+        public override void Swing(int victimId)
+        {
+            if (server == null) return;
+            w.Reset(); w.Put((byte)Msg.Swing); w.Put((sbyte)victimId);
+            server.Send(w, DeliveryMethod.ReliableOrdered);
+        }
+
+        public override void Close() { net.Stop(); }
+    }
+}

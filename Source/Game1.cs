@@ -1,0 +1,357 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input;
+
+namespace PineappleMadhouse
+{
+    public partial class Game1 : Game
+    {
+        enum Screen { Menu, Connecting, Playing }
+
+        struct Particle { public Vector3 Pos, Vel; public float Life, Size; public Color Color; }
+        struct Tracer { public Vector3 A, B; public float Life; }
+        class FeedLine { public string Text; public Color Color; public float Life; }
+
+        static readonly Color[] PlayerColors =
+        {
+            new Color(255, 80, 80), new Color(80, 160, 255), new Color(90, 220, 110), new Color(255, 170, 40),
+            new Color(200, 100, 255), new Color(60, 230, 220), new Color(255, 120, 200), new Color(230, 230, 80),
+        };
+
+        readonly GraphicsDeviceManager gdm;
+        SpriteBatch sb;
+        BasicEffect fx;
+        Texture2D atlas, font, sky, white;
+        VertexBuffer levelVb; int levelTris;
+        readonly Batcher batch = new Batcher();
+        Sfx sfx;
+        Level menuLevel;
+
+        Screen screen = Screen.Menu;
+        Session session;
+        bool paused, wasCaptured;
+        float time;
+
+        // The local player.
+        readonly Mover mover = new Mover();
+        float yaw, pitch, reloadT, swingT, kick, hitMarker, hurtFlash, bannerT, walk, zoom;
+        int lastSeq = -1;
+        Weapon weapon;
+        bool loaded = true;
+        string deathText = "", bannerText = "";
+
+        readonly List<Particle> particles = new List<Particle>();
+        readonly List<Tracer> tracers = new List<Tracer>();
+        readonly List<FeedLine> feed = new List<FeedLine>();
+        readonly Random rng = new Random();
+
+        KeyboardState kb, pkb;
+        MouseState ms, pms;
+        bool uiClick;
+        Action pending;
+        string nameText = "PLAYER", addrText = "127.0.0.1", menuError = "";
+        int focus;
+
+        // --demo <png> [game|top|score|pause|menu] [frames]: renders a frame to a file and exits. Used for testing.
+        readonly string demoPath, demoMode = "game";
+        readonly int demoFrames = 240;
+        int frame;
+        RenderTarget2D demoTarget;
+
+        public Game1(string[] args)
+        {
+            gdm = new GraphicsDeviceManager(this) { PreferredBackBufferWidth = 1280, PreferredBackBufferHeight = 720, SynchronizeWithVerticalRetrace = true };
+            gdm.GraphicsProfile = GraphicsProfile.HiDef;
+            Window.AllowUserResizing = true;
+            Window.Title = "Pineapple Madhouse";
+            IsFixedTimeStep = false;
+            int d = Array.IndexOf(args, "--demo");
+            if (d >= 0 && d + 1 < args.Length)
+            {
+                demoPath = args[d + 1];
+                if (d + 2 < args.Length) demoMode = args[d + 2];
+                if (d + 3 < args.Length) int.TryParse(args[d + 3], out demoFrames);
+                IsFixedTimeStep = true;
+            }
+            nameText = NetX.CleanName(Environment.UserName);
+        }
+
+        protected override void LoadContent()
+        {
+            sb = new SpriteBatch(GraphicsDevice);
+            atlas = Art.BuildAtlas(GraphicsDevice);
+            font = Art.BuildFont(GraphicsDevice);
+            sky = Art.BuildSky(GraphicsDevice);
+            white = new Texture2D(GraphicsDevice, 1, 1); white.SetData(new[] { Color.White });
+            fx = new BasicEffect(GraphicsDevice) { TextureEnabled = true, VertexColorEnabled = true, LightingEnabled = false, Texture = atlas };
+            sfx = new Sfx();
+            menuLevel = new Level();
+            BuildLevelMesh(menuLevel);
+            Window.TextInput += OnTextInput;
+            if (demoPath != null && demoMode != "menu")
+            {
+                StartHost(false);
+                for (int i = 0; i < 7; i++) session.AddBot();
+            }
+        }
+
+        void BuildLevelMesh(Level lvl)
+        {
+            foreach (var b in lvl.Boxes) batch.Box(Matrix.Identity, b.Min, b.Max, b.Tile, b.Tint, 2f);
+            foreach (var r in lvl.Ramps) batch.Ramp(r, 2f);
+            levelVb = batch.ToBuffer(GraphicsDevice, out levelTris);
+        }
+
+        void OnTextInput(object sender, TextInputEventArgs e)
+        {
+            if (screen != Screen.Menu) return;
+            ref string s = ref nameText;
+            if (focus == 1) s = ref addrText;
+            if (e.Character == '\b') { if (s.Length > 0) s = s.Substring(0, s.Length - 1); }
+            else if (e.Character == '\t') focus = 1 - focus;
+            else if (e.Character >= 32 && e.Character < 127 && s.Length < (focus == 0 ? 14 : 40)) s += char.ToUpperInvariant(e.Character);
+        }
+
+        // ---------------------------------------------------------------- sessions
+
+        void StartHost(bool networked = true)
+        {
+            session = new HostSession(nameText, Tuning.Port, networked);
+            EnterGame();
+        }
+
+        void StartJoin()
+        {
+            session = new ClientSession(nameText, addrText, Tuning.Port);
+            screen = Screen.Connecting; menuError = "";
+        }
+
+        void EnterGame()
+        {
+            screen = Screen.Playing; paused = false; lastSeq = -1; menuError = "";
+            particles.Clear(); tracers.Clear(); feed.Clear(); deathText = ""; bannerT = 0;
+        }
+
+        void LeaveToMenu(string message = "")
+        {
+            session?.Close(); session = null;
+            screen = Screen.Menu; menuError = message ?? ""; IsMouseVisible = true; wasCaptured = false;
+        }
+
+        // ---------------------------------------------------------------- update
+
+        bool Pressed(Keys k) => kb.IsKeyDown(k) && !pkb.IsKeyDown(k);
+
+        protected override void Update(GameTime gameTime)
+        {
+            float dt = Math.Min((float)gameTime.ElapsedGameTime.TotalSeconds, 0.05f);
+            time += dt;
+            kb = Keyboard.GetState(); ms = Mouse.GetState();
+            if (IsActive && ms.LeftButton == ButtonState.Pressed && pms.LeftButton == ButtonState.Released) uiClick = true;
+            var act = pending; pending = null; act?.Invoke();
+
+            if (Pressed(Keys.F11)) { gdm.HardwareModeSwitch = false; gdm.ToggleFullScreen(); }
+
+            switch (screen)
+            {
+                case Screen.Menu:
+                    IsMouseVisible = true;
+                    break;
+                case Screen.Connecting:
+                    IsMouseVisible = true;
+                    session.Update(dt);
+                    if (session.Error != null) LeaveToMenu(session.Error);
+                    else if (((ClientSession)session).Ready) EnterGame();
+                    else if (Pressed(Keys.Escape)) LeaveToMenu();
+                    break;
+                case Screen.Playing:
+                    UpdatePlaying(dt);
+                    break;
+            }
+            UpdateEffects(dt);
+            pkb = kb; pms = ms;
+            base.Update(gameTime);
+        }
+
+        void UpdatePlaying(float dt)
+        {
+            session.Update(dt);
+            if (session.Error != null) { LeaveToMenu(session.Error); return; }
+            if (Pressed(Keys.Escape) && !session.Ended) paused = !paused;
+
+            bool captured = !paused && !session.Ended && IsActive && demoPath == null;
+            IsMouseVisible = !captured;
+            Player me = session.Local;
+            if (me == null) return;
+
+            if (me.SpawnSeq != lastSeq)
+            {
+                lastSeq = me.SpawnSeq;
+                mover.Reset(me.Pos); yaw = me.Yaw; pitch = 0;
+                weapon = Weapon.Rifle; loaded = true; reloadT = 0; swingT = 0; kick = 0;
+            }
+
+            var inp = new MoveInput { Yaw = yaw, SpeedMul = weapon == Weapon.Shillelagh ? 1.1f : 1f };
+            zoom = MathHelper.Lerp(zoom, captured && me.Alive && weapon == Weapon.Rifle && ms.RightButton == ButtonState.Pressed ? 1 : 0, 1 - (float)Math.Exp(-dt * 18));
+            if (captured)
+            {
+                int cx = GraphicsDevice.Viewport.Width / 2, cy = GraphicsDevice.Viewport.Height / 2;
+                if (wasCaptured)
+                {
+                    float sens = 0.0022f * (1 - zoom * 0.6f);
+                    yaw = MathHelper.WrapAngle(yaw - (ms.X - cx) * sens);
+                    pitch = MathHelper.Clamp(pitch - (ms.Y - cy) * sens, -1.5f, 1.5f);
+                }
+                Mouse.SetPosition(cx, cy);
+                if (me.Alive)
+                {
+                    inp.Yaw = yaw;
+                    inp.Fwd = (kb.IsKeyDown(Keys.W) ? 1 : 0) - (kb.IsKeyDown(Keys.S) ? 1 : 0);
+                    inp.Right = (kb.IsKeyDown(Keys.D) ? 1 : 0) - (kb.IsKeyDown(Keys.A) ? 1 : 0);
+                    inp.Jump = kb.IsKeyDown(Keys.Space); inp.JumpPressed = Pressed(Keys.Space);
+                    inp.Dash = Pressed(Keys.LeftShift);
+                    UpdateWeapons(me, dt);
+                }
+            }
+            wasCaptured = captured;
+
+            if (me.Alive && !session.Ended)
+            {
+                mover.Step(session.Level, inp, dt);
+                if (mover.JustPadded) sfx.Play(sfx.Pad);
+                else if (mover.JustJumped) sfx.Play(sfx.Jump, 0.6f);
+                if (mover.JustDashed) sfx.Play(sfx.Dash, 0.8f);
+                if (mover.Grounded) walk += mover.HorizSpeed * dt * 1.6f;
+                me.Pos = mover.Pos; me.Yaw = yaw; me.Pitch = pitch; me.Weapon = weapon;
+            }
+            me.RenderPos = me.Pos; me.RenderYaw = me.Yaw;
+
+            if (session.IsHost && !session.Ended)
+            {
+                if (Pressed(Keys.B)) session.AddBot();
+                if (Pressed(Keys.N)) session.RemoveBot();
+            }
+
+            while (session.Events.Count > 0) HandleEvent(session.Events.Dequeue(), me);
+
+            foreach (var p in session.Players)
+            {
+                if (p == me) continue;
+                Vector3 before = p.RenderPos;
+                if (Vector3.Distance(p.RenderPos, p.Pos) > 6f) p.RenderPos = p.Pos;
+                else p.RenderPos = Vector3.Lerp(p.RenderPos, p.Pos, 1 - (float)Math.Exp(-dt * 20));
+                Vector3 moved = p.RenderPos - before; moved.Y = 0;
+                p.WalkPhase += moved.Length() * 1.6f;
+                p.RenderYaw += MathHelper.WrapAngle(p.Yaw - p.RenderYaw) * (1 - (float)Math.Exp(-dt * 20));
+                p.SwingAnim = Math.Max(0, p.SwingAnim - dt);
+            }
+        }
+
+        void UpdateWeapons(Player me, float dt)
+        {
+            Weapon want = weapon;
+            if (Pressed(Keys.D1)) want = Weapon.Rifle;
+            if (Pressed(Keys.D2)) want = Weapon.Shillelagh;
+            if (Pressed(Keys.Q) || ms.ScrollWheelValue != pms.ScrollWheelValue) want = weapon == Weapon.Rifle ? Weapon.Shillelagh : Weapon.Rifle;
+            if (want != weapon) { weapon = want; reloadT = 0; sfx.Play(sfx.Click); }
+
+            bool click = ms.LeftButton == ButtonState.Pressed && pms.LeftButton == ButtonState.Released;
+            swingT = Math.Max(0, swingT - dt);
+            if (weapon == Weapon.Rifle)
+            {
+                if (reloadT > 0) { reloadT -= dt; if (reloadT <= 0) loaded = true; }
+                else if (click && loaded) FireRifle(me);
+                else if (!loaded && (click || Pressed(Keys.R))) { reloadT = Tuning.ReloadTime; sfx.Play(sfx.Reload); }
+            }
+            else if (ms.LeftButton == ButtonState.Pressed && swingT <= 0)
+            {
+                swingT = Tuning.SwingTime;
+                Vector3 eye = mover.Pos + new Vector3(0, Tuning.Eye, 0), dir = Tuning.Look(yaw, pitch);
+                Player victim = null; float best = Tuning.MeleeRange;
+                foreach (var p in session.Players)
+                {
+                    if (p == me || !p.Alive) continue;
+                    Vector3 to = p.RenderPos + new Vector3(0, 1.1f, 0) - eye; float d = to.Length();
+                    if (d < best && (d < 0.6f || Vector3.Dot(to / d, dir) > 0.5f) && session.Level.LineOfSight(eye, p.RenderPos + new Vector3(0, 1.1f, 0))) { best = d; victim = p; }
+                }
+                session.Swing(victim?.Id ?? -1);
+                sfx.Play(sfx.Swing);
+            }
+        }
+
+        void FireRifle(Player me)
+        {
+            Vector3 eye = mover.Pos + new Vector3(0, Tuning.Eye, 0), dir = Tuning.Look(yaw, pitch);
+            Player victim = Hitbox.Trace(session.Level, session.Players, me.Id, eye, dir, true, out HitZone zone, out Vector3 end);
+            session.Fire(eye, end, victim?.Id ?? -1, zone);
+            loaded = false; kick = 1;
+            sfx.Play(sfx.Shot);
+            Vector3 muzzle = eye + dir * 0.7f + Tuning.Right(yaw) * 0.2f - Vector3.Up * 0.15f;
+            tracers.Add(new Tracer { A = muzzle, B = end, Life = 0.25f });
+            if (victim == null) Burst(end, 6, new Color(255, 230, 150), 3f);
+        }
+
+        void HandleEvent(GameEvent e, Player me)
+        {
+            Vector3 ear = me.Pos;
+            float Vol(Vector3 at) => MathHelper.Clamp(1.2f - Vector3.Distance(at, ear) / 45f, 0.08f, 1f);
+            Player a = session.Find(e.A), b = session.Find(e.B);
+            switch (e.Type)
+            {
+                case EvType.Shot:
+                    if (e.A == me.Id) break;
+                    tracers.Add(new Tracer { A = e.P1 - Vector3.Up * 0.15f, B = e.P2, Life = 0.25f });
+                    Burst(e.P2, 4, new Color(255, 230, 150), 3f);
+                    sfx.Play(sfx.Shot, Vol(e.P1) * 0.8f, -0.1f);
+                    break;
+                case EvType.Swing:
+                    if (a != null) a.SwingAnim = 0.3f;
+                    if (e.A != me.Id && a != null) sfx.Play(sfx.Swing, Vol(a.Pos));
+                    break;
+                case EvType.Hurt:
+                    Burst(e.P1 + new Vector3(0, 1.2f, 0), 8, new Color(255, 210, 40), 4f);
+                    if (e.A == me.Id) { hurtFlash = 1; sfx.Play(sfx.Hurt); }
+                    if (e.B == me.Id) { hitMarker = 0.25f; sfx.Play(sfx.Hit); }
+                    break;
+                case EvType.Kill:
+                {
+                    var kind = (KillKind)e.Kind;
+                    string verb = kind == KillKind.Headshot ? "DOMED" : kind == KillKind.Rifle ? "PERFORATED" : kind == KillKind.Backstab ? "BACK-BONKED" : "BONKED";
+                    string an = a?.Name ?? "SOMEONE", bn = b?.Name ?? "SOMEONE";
+                    feed.Insert(0, new FeedLine { Text = an + " " + verb + " " + bn, Color = e.A == me.Id ? new Color(120, 255, 140) : e.B == me.Id ? new Color(255, 120, 120) : Color.White, Life = 6 });
+                    if (feed.Count > 6) feed.RemoveAt(6);
+                    for (int i = 0; i < 40; i++) Burst(e.P1 + new Vector3(0, 1.2f, 0), 1, PlayerColors[rng.Next(8)], 7f);
+                    if (kind == KillKind.Bonk || kind == KillKind.Backstab) sfx.Play(sfx.Bonk, Vol(e.P1));
+                    if (e.B == me.Id) { deathText = verb + " BY " + an; sfx.Play(sfx.Death); }
+                    else if (e.A == me.Id) { bannerText = "YOU " + verb + " " + bn + "!"; bannerT = 2; sfx.Play(sfx.Kill); }
+                    break;
+                }
+            }
+        }
+
+        void Burst(Vector3 at, int count, Color color, float speed)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var v = new Vector3((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() * 0.9f, (float)rng.NextDouble() - 0.5f) * speed * 2;
+                particles.Add(new Particle { Pos = at, Vel = v, Life = 0.5f + (float)rng.NextDouble() * 0.7f, Size = 0.04f + (float)rng.NextDouble() * 0.05f, Color = color });
+            }
+        }
+
+        void UpdateEffects(float dt)
+        {
+            kick = Math.Max(0, kick - dt * 5); hitMarker = Math.Max(0, hitMarker - dt); hurtFlash = Math.Max(0, hurtFlash - dt * 2); bannerT = Math.Max(0, bannerT - dt);
+            for (int i = particles.Count - 1; i >= 0; i--)
+            {
+                var p = particles[i]; p.Life -= dt; p.Vel.Y -= 12 * dt; p.Pos += p.Vel * dt;
+                if (p.Pos.Y < 0.03f && p.Vel.Y < 0) { p.Pos.Y = 0.03f; p.Vel = new Vector3(p.Vel.X * 0.5f, -p.Vel.Y * 0.4f, p.Vel.Z * 0.5f); }
+                if (p.Life <= 0) particles.RemoveAt(i); else particles[i] = p;
+            }
+            for (int i = tracers.Count - 1; i >= 0; i--) { var t = tracers[i]; t.Life -= dt; if (t.Life <= 0) tracers.RemoveAt(i); else tracers[i] = t; }
+            for (int i = feed.Count - 1; i >= 0; i--) { feed[i].Life -= dt; if (feed[i].Life <= 0) feed.RemoveAt(i); }
+        }
+    }
+}
