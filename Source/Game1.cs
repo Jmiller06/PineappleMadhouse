@@ -46,6 +46,10 @@ namespace PineappleMadhouse
         int lastSeq = -1;
         Weapon weapon;
         bool loaded = true;
+        // The SMG, once picked up: rounds in the magazine and spare, time to the next shot, reload, and how far the spray has opened up.
+        bool hasSmg;
+        int smgMag, smgSpare;
+        float smgCd, smgReloadT, bloom, muzzleFlash;
         string deathText = "", bannerText = "";
 
         readonly List<Particle> particles = new List<Particle>();
@@ -60,7 +64,7 @@ namespace PineappleMadhouse
         string nameText = "PLAYER", addrText = "127.0.0.1", menuError = "";
         int focus;
 
-        // --demo <png> [game|top|score|pause|menu] [frames]: renders a frame to a file and exits. Used for testing.
+        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup] [frames]: renders a frame to a file and exits. Used for testing.
         readonly string demoPath, demoMode = "game";
         readonly int demoFrames = 240;
         int frame;
@@ -107,7 +111,7 @@ namespace PineappleMadhouse
             else if (demoPath != null && demoMode != "menu")
             {
                 StartHost(false);
-                for (int i = 0; i < 7; i++) session.AddBot();
+                if (demoMode != "pickup" && demoMode != "smg") for (int i = 0; i < 7; i++) session.AddBot();
             }
         }
 
@@ -232,6 +236,13 @@ namespace PineappleMadhouse
                 lastSeq = me.SpawnSeq;
                 mover.Reset(me.Pos); yaw = me.Yaw; pitch = 0;
                 weapon = Weapon.Rifle; loaded = true; reloadT = 0; swingT = 0; kick = 0;
+                hasSmg = false; smgMag = smgSpare = 0; smgReloadT = 0; bloom = 0;
+                if (demoMode == "smg")
+                {
+                    // Screenshot of the SMG in hand, looking at the pickup in the middle.
+                    hasSmg = true; smgMag = 23; smgSpare = 60; weapon = Weapon.Smg;
+                    me.Pos = new Vector3(0, 0, 7); mover.Reset(me.Pos); yaw = 0; pitch = -0.08f;
+                }
             }
 
             var inp = new MoveInput { Yaw = yaw, SpeedMul = weapon == Weapon.Shillelagh ? 1.1f : 1f };
@@ -295,12 +306,17 @@ namespace PineappleMadhouse
             Weapon want = weapon;
             if (Pressed(Keys.D1)) want = Weapon.Rifle;
             if (Pressed(Keys.D2)) want = Weapon.Shillelagh;
-            if (Pressed(Keys.Q) || ms.ScrollWheelValue != pms.ScrollWheelValue) want = weapon == Weapon.Rifle ? Weapon.Shillelagh : Weapon.Rifle;
-            if (want != weapon) { weapon = want; reloadT = 0; sfx.Play(sfx.Click); }
+            if (Pressed(Keys.D3) && hasSmg) want = Weapon.Smg;
+            int wheel = ms.ScrollWheelValue - pms.ScrollWheelValue;
+            if (Pressed(Keys.Q) || wheel != 0) want = NextWeapon(weapon, wheel < 0 ? -1 : 1);
+            if (want != weapon) { weapon = want; reloadT = 0; smgReloadT = 0; sfx.Play(sfx.Click); }
 
             bool click = ms.LeftButton == ButtonState.Pressed && pms.LeftButton == ButtonState.Released;
             swingT = Math.Max(0, swingT - dt);
-            if (weapon == Weapon.Rifle)
+            bloom = Math.Max(0, bloom - dt * 0.3f);
+            smgCd -= dt;
+            if (weapon == Weapon.Smg) UpdateSmg(me, dt);
+            else if (weapon == Weapon.Rifle)
             {
                 if (reloadT > 0) { reloadT -= dt; if (reloadT <= 0) loaded = true; }
                 else if (click && loaded) FireRifle(me);
@@ -320,6 +336,60 @@ namespace PineappleMadhouse
                 session.Swing(victim?.Id ?? -1);
                 sfx.Play(sfx.Swing);
             }
+        }
+
+        /// <summary>The next weapon along: rifle, shillelagh, then the SMG if you have one.</summary>
+        Weapon NextWeapon(Weapon w, int step)
+        {
+            int count = hasSmg ? 3 : 2;
+            return (Weapon)((((int)w + step) % count + count) % count);
+        }
+
+        void UpdateSmg(Player me, float dt)
+        {
+            bool held = ms.LeftButton == ButtonState.Pressed;
+            if (!held && smgCd < 0) smgCd = 0;
+            if (smgReloadT > 0)
+            {
+                smgReloadT -= dt;
+                if (smgReloadT <= 0) { int n = Math.Min(Tuning.SmgMag - smgMag, smgSpare); smgMag += n; smgSpare -= n; smgCd = 0; }
+                return;
+            }
+            // Fully automatic: holding the button keeps it going.
+            for (int i = 0; i < 3 && held && smgMag > 0 && smgCd <= 0; i++) { FireSmg(me); smgCd += Tuning.SmgInterval; }
+            if (smgMag == 0 && smgSpare == 0)
+            {
+                // Out of ammo: the SMG goes, and the rifle comes back out.
+                hasSmg = false; weapon = Weapon.Rifle; reloadT = 0;
+                bannerText = "SMG EMPTY - TOSSED IT"; bannerT = 1.5f; sfx.Play(sfx.Click);
+            }
+            else if (smgSpare > 0 && (smgMag == 0 || (Pressed(Keys.R) && smgMag < Tuning.SmgMag)))
+            {
+                smgReloadT = Tuning.SmgReload; sfx.Play(sfx.SmgReload);
+            }
+        }
+
+        /// <summary>How wide the SMG sprays right now, in radians: wider the longer you hold it, and in the air.</summary>
+        float SmgSpreadNow => (Tuning.SmgSpread + bloom) * (mover.Grounded ? 1 : 1.4f);
+
+        void FireSmg(Player me)
+        {
+            Vector3 eye = mover.Pos + new Vector3(0, Tuning.Eye, 0), look = Tuning.Look(yaw, pitch);
+            Vector3 right = Tuning.Right(yaw), up = Vector3.Cross(right, look);
+            float a = (float)(rng.NextDouble() * MathHelper.TwoPi), r = SmgSpreadNow * (float)Math.Sqrt(rng.NextDouble());
+            Vector3 dir = Vector3.Normalize(look + right * (r * (float)Math.Cos(a)) + up * (r * (float)Math.Sin(a)));
+            Player victim = Hitbox.Trace(session.Level, session.Players, me.Id, eye, dir, true, out HitZone zone, out Vector3 end);
+            session.Fire(eye, end, victim?.Id ?? -1, zone, Weapon.Smg);
+            smgMag--;
+            bloom = Math.Min(Tuning.SmgMaxSpread - Tuning.SmgSpread, bloom + Tuning.SmgBloom);
+            // A little climb and shake, so a long burst walks off the target unless you pull it down.
+            pitch = MathHelper.Clamp(pitch + 0.005f, -1.5f, 1.5f);
+            yaw = MathHelper.WrapAngle(yaw + ((float)rng.NextDouble() - 0.5f) * 0.006f);
+            kick = Math.Min(0.6f, kick + 0.3f); muzzleFlash = 0.05f;
+            sfx.Play(sfx.SmgShot, 0.8f, ((float)rng.NextDouble() - 0.5f) * 0.15f);
+            Vector3 muzzle = eye + look * 0.6f + right * 0.17f - Vector3.Up * 0.14f;
+            tracers.Add(new Tracer { A = muzzle, B = end, Life = 0.1f });
+            if (victim == null) Burst(end, 2, new Color(255, 230, 150), 2.5f);
         }
 
         void FireRifle(Player me)
@@ -343,9 +413,27 @@ namespace PineappleMadhouse
             {
                 case EvType.Shot:
                     if (e.A == me.Id) break;
+                    if (e.Kind == (byte)Weapon.Smg)
+                    {
+                        tracers.Add(new Tracer { A = e.P1 - Vector3.Up * 0.15f, B = e.P2, Life = 0.1f });
+                        Burst(e.P2, 2, new Color(255, 230, 150), 2.5f);
+                        sfx.Play(sfx.SmgShot, Vol(e.P1) * 0.6f, -0.05f);
+                        break;
+                    }
                     tracers.Add(new Tracer { A = e.P1 - Vector3.Up * 0.15f, B = e.P2, Life = 0.25f });
                     Burst(e.P2, 4, new Color(255, 230, 150), 3f);
                     sfx.Play(sfx.Shot, Vol(e.P1) * 0.8f, -0.1f);
+                    break;
+                case EvType.Pickup:
+                    for (int i = 0; i < 24; i++) Burst(e.P1 + new Vector3(0, 1f, 0), 1, new Color(70, 140, 255), 4f);
+                    if (e.A == me.Id)
+                    {
+                        hasSmg = true; smgMag = Tuning.SmgMag; smgSpare = Tuning.SmgSpare; smgReloadT = 0; bloom = 0;
+                        weapon = Weapon.Smg; reloadT = 0;
+                        bannerText = "SUBMACHINE GUN! HOLD CLICK TO SPRAY"; bannerT = 2;
+                        sfx.Play(sfx.Pickup);
+                    }
+                    else sfx.Play(sfx.Pickup, Vol(e.P1) * 0.5f);
                     break;
                 case EvType.Swing:
                     if (a != null) a.SwingAnim = 0.3f;
@@ -359,7 +447,7 @@ namespace PineappleMadhouse
                 case EvType.Kill:
                 {
                     var kind = (KillKind)e.Kind;
-                    string verb = kind == KillKind.Headshot ? "DOMED" : kind == KillKind.Rifle ? "PERFORATED" : kind == KillKind.Backstab ? "BACK-BONKED" : "BONKED";
+                    string verb = kind == KillKind.Headshot ? "DOMED" : kind == KillKind.Rifle ? "PERFORATED" : kind == KillKind.Smg ? "SPRAYED" : kind == KillKind.Backstab ? "BACK-BONKED" : "BONKED";
                     string an = a?.Name ?? "SOMEONE", bn = b?.Name ?? "SOMEONE";
                     feed.Insert(0, new FeedLine { Text = an + " " + verb + " " + bn, Color = e.A == me.Id ? new Color(120, 255, 140) : e.B == me.Id ? new Color(255, 120, 120) : Color.White, Life = 6 });
                     if (feed.Count > 6) feed.RemoveAt(6);
@@ -383,7 +471,7 @@ namespace PineappleMadhouse
 
         void UpdateEffects(float dt)
         {
-            kick = Math.Max(0, kick - dt * 5); hitMarker = Math.Max(0, hitMarker - dt); hurtFlash = Math.Max(0, hurtFlash - dt * 2); bannerT = Math.Max(0, bannerT - dt);
+            kick = Math.Max(0, kick - dt * 5); muzzleFlash = Math.Max(0, muzzleFlash - dt); hitMarker = Math.Max(0, hitMarker - dt); hurtFlash = Math.Max(0, hurtFlash - dt * 2); bannerT = Math.Max(0, bannerT - dt);
             for (int i = particles.Count - 1; i >= 0; i--)
             {
                 var p = particles[i]; p.Life -= dt; p.Vel.Y -= 12 * dt; p.Pos += p.Vel * dt;

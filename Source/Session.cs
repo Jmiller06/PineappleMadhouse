@@ -42,6 +42,8 @@ namespace PineappleMadhouse
         public string Notice;         // non-fatal info for the HUD
         public float NoticeLeft = float.PositiveInfinity; // seconds the notice stays up
         public bool ShowNotice => Notice != null && NoticeLeft > 0;
+        /// <summary>One bit per level pickup, set while it is there to grab.</summary>
+        public ulong PickupsUp = ulong.MaxValue;
         protected void Say(string notice, float seconds) { Notice = notice; NoticeLeft = seconds; }
         public abstract bool IsHost { get; }
         public abstract IList<Player> Players { get; }
@@ -49,7 +51,7 @@ namespace PineappleMadhouse
         public Player Local { get { var ps = Players; for (int i = 0; i < ps.Count; i++) if (ps[i].Id == LocalId) return ps[i]; return null; } }
         public Player Find(int id) { var ps = Players; for (int i = 0; i < ps.Count; i++) if (ps[i].Id == id) return ps[i]; return null; }
         public abstract void Update(float dt);
-        public abstract void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone);
+        public abstract void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone, Weapon weapon = Weapon.Rifle);
         public abstract void Swing(int victimId);
         public abstract void Close();
         public virtual void AddBot() { }
@@ -136,13 +138,15 @@ namespace PineappleMadhouse
                 {
                     byte seq = r.GetByte(); Vector3 pos = r.GetV3(); float yaw = r.GetFloat(), pitch = r.GetFloat(); byte wpn = r.GetByte();
                     if (seq != p.SpawnSeq || !p.Alive || !NetX.Finite(pos) || !float.IsFinite(yaw) || !float.IsFinite(pitch)) break;
-                    p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = wpn == 1 ? Weapon.Shillelagh : Weapon.Rifle;
+                    p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch;
+                    p.Weapon = wpn == 1 ? Weapon.Shillelagh : wpn == 2 && p.SmgAmmo > 0 ? Weapon.Smg : Weapon.Rifle;
                     break;
                 }
                 case Msg.Fire:
                 {
                     Vector3 from = r.GetV3(), to = r.GetV3(); int victim = r.GetSByte(); HitZone zone = (HitZone)r.GetByte();
-                    if (NetX.Finite(from) && NetX.Finite(to) && zone <= HitZone.Limb) Match.HandleShot(p, from, to, victim, zone);
+                    Weapon wpn = r.GetByte() == (byte)Weapon.Smg ? Weapon.Smg : Weapon.Rifle;
+                    if (NetX.Finite(from) && NetX.Finite(to) && zone <= HitZone.Limb) Match.HandleShot(p, from, to, victim, zone, wpn);
                     break;
                 }
                 case Msg.Swing:
@@ -156,6 +160,7 @@ namespace PineappleMadhouse
             net?.PollEvents();
             NoticeLeft -= dt;
             Match.Tick(dt);
+            PickupsUp = Match.PickupsUp;
             foreach (var e in Match.Events)
             {
                 Events.Enqueue(e);
@@ -176,11 +181,12 @@ namespace PineappleMadhouse
                     w.Put((byte)p.Health); w.Put((short)p.Kills); w.Put((short)p.Deaths); w.Put(p.SpawnSeq);
                     w.Put(p.Pos); w.Put(p.Yaw); w.Put(p.Pitch); w.Put(p.Name, 16);
                 }
+                w.Put(PickupsUp);
                 net.SendToAll(w, DeliveryMethod.Sequenced);
             }
         }
 
-        public override void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone) => Match.HandleShot(Local, from, to, victimId, zone);
+        public override void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone, Weapon weapon = Weapon.Rifle) => Match.HandleShot(Local, from, to, victimId, zone, weapon);
         public override void Swing(int victimId) => Match.HandleSwing(Local, victimId);
         public override void AddBot() { Match.AddBot(); }
         public override void RemoveBot() { Match.RemoveBot(); }
@@ -300,11 +306,12 @@ namespace PineappleMadhouse
                         else
                         {
                             if (seq != p.SpawnSeq) p.RenderPos = pos;
-                            p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = (Weapon)((flags >> 2) & 1);
+                            p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = (Weapon)Math.Min(2, (flags >> 2) & 3);
                         }
                         p.SpawnSeq = seq;
                     }
                     players.RemoveAll(p => !p.Seen);
+                    PickupsUp = r.GetULong();
                     break;
                 }
             }
@@ -330,10 +337,10 @@ namespace PineappleMadhouse
             }
         }
 
-        public override void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone)
+        public override void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone, Weapon weapon = Weapon.Rifle)
         {
             if (server == null) return;
-            w.Reset(); w.Put((byte)Msg.Fire); w.Put(from); w.Put(to); w.Put((sbyte)victimId); w.Put((byte)zone);
+            w.Reset(); w.Put((byte)Msg.Fire); w.Put(from); w.Put(to); w.Put((sbyte)victimId); w.Put((byte)zone); w.Put((byte)weapon);
             server.Send(w, DeliveryMethod.ReliableOrdered);
         }
 

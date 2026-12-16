@@ -1,6 +1,6 @@
 # Pineapple Madhouse
 
-A multiplayer arena FPS with an emphasis on mobility and arcadey action. This is the first prototype: one map and an editor for making more, two weapons, bots, and player-hosted games for 1 to 8 players.
+A multiplayer arena FPS with an emphasis on mobility and arcadey action. This is the first prototype: one map and an editor for making more, two weapons plus an SMG pickup, bots, and player-hosted games for 1 to 8 players.
 
 Built with C# and [MonoGame](https://monogame.net/) (DesktopGL). All textures, the font and the sounds are generated in code, so there is no content pipeline to set up.
 
@@ -19,10 +19,10 @@ dotnet run -c Release
 | W A S D, mouse | Move and look |
 | Space | Jump. Press again in mid air for a double jump. Hold it to bunny hop. |
 | Left Shift | Dash |
-| Left click | Fire the rifle, or swing the shillelagh |
+| Left click | Fire the rifle, swing the shillelagh, or hold to spray the SMG |
 | Right click | Zoom the rifle |
-| R | Load a round (clicking with an empty rifle does the same) |
-| 1, 2, Q or mouse wheel | Swap weapons |
+| R | Load a round (clicking with an empty rifle does the same), or change the SMG's magazine |
+| 1, 2, 3, Q or mouse wheel | Swap weapons (3 is the SMG, once you have one) |
 | Tab | Scoreboard |
 | Esc | Menu: add or remove bots, end the game, leave |
 | B / N | Host only: add or remove a bot |
@@ -34,6 +34,7 @@ Strafing in the air while turning builds speed, the way it does in the old arena
 
 - **Bolt-action rifle.** No magazine. It holds one round and you load each one by hand. One headshot kills, two chest shots kill, four shots anywhere else kill.
 - **Shillelagh.** Two hits from the front kill, one from behind. You run a little faster with it out.
+- **Submachine gun (pickup).** Walk over the gun spinning above a blue star to grab it. Fully automatic and very fast, with a 30-round magazine and two spare magazines. No zoom, and it sprays: the shots spread wider the longer you hold the trigger and when you're in the air. Four headshots, six chest hits or nine other hits kill. You drop it when you die or run dry, and the pickup comes back 20 seconds after someone takes it.
 
 ### Multiplayer
 
@@ -64,14 +65,14 @@ Good to know:
 
 Pick **Map editor** on the main menu. It opens whichever map the menu is showing, so use the arrows next to the map name first if you want to start from a different one.
 
-You fly around the arena and build it out of five kinds of piece: boxes, ramps, jump pads, spawn points and decor. The **symmetry** setting copies everything you place around the centre, so you only build one side. It can be off, mirrored left to right, mirrored both ways, rotated two ways or rotated four ways, and you can change it at any time.
+You fly around the arena and build it out of six kinds of piece: boxes, ramps, jump pads, spawn points, decor and weapon pickups. The **symmetry** setting copies everything you place around the centre, so you only build one side. It can be off, mirrored left to right, mirrored both ways, rotated two ways or rotated four ways, and you can change it at any time.
 
 | Input | Action |
 | --- | --- |
 | Hold right mouse, W A S D, E / Q | Look, fly, up / down. Shift flies faster. T jumps to a top view. |
-| 1 to 6 | Tools: select, box, ramp, pad, spawn, decor |
+| 1 to 7 | Tools: select, box, ramp, pad, spawn, decor, pickup |
 | Left drag (box, ramp) | Draw the footprint on whatever surface is under the mouse. A plain click makes a 2 by 2. |
-| Left click (pad, spawn, decor) | Place one |
+| Left click (pad, spawn, decor, pickup) | Place one |
 | Left click or drag (select) | Pick a piece, or drag it around. Clicking a copy picks the piece it came from. |
 | Mouse wheel | Height of the next piece or the selected one (hold Alt for 0.1 m steps). On a pad it sets the boost. |
 | [ and ], or click a swatch in the panel | Texture (the keys also change the kind of decor) |

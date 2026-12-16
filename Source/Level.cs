@@ -38,6 +38,7 @@ namespace PineappleMadhouse
     public struct Pad { public float X, Y, Z, Half, Boost; }
     public struct Decor { public int Kind; public Vector3 Pos; public float Yaw; }
     public struct SpawnPoint { public Vector3 Pos; public float Yaw; }
+    public struct PickupSpot { public int Kind; public Vector3 Pos; }
 
     /// <summary>A map made solid: its pieces copied by its symmetry, plus the floor and outer walls.</summary>
     public class Level
@@ -49,8 +50,11 @@ namespace PineappleMadhouse
         public readonly List<Pad> Pads = new List<Pad>();
         public readonly List<Decor> Decor = new List<Decor>();
         public readonly List<SpawnPoint> Spawns = new List<SpawnPoint>();
+        public readonly List<PickupSpot> Pickups = new List<PickupSpot>();
+        /// <summary>The most pickups a level has after symmetry copies them. Their state travels as one 64-bit mask.</summary>
+        public const int MaxPickups = 64;
         /// <summary>For each box, ramp, pad, spawn and decor: the index in Map.Pieces it came from, or -1 for the floor and walls.</summary>
-        public readonly List<int> BoxSource = new List<int>(), RampSource = new List<int>(), PadSource = new List<int>(), SpawnSource = new List<int>(), DecorSource = new List<int>();
+        public readonly List<int> BoxSource = new List<int>(), RampSource = new List<int>(), PadSource = new List<int>(), SpawnSource = new List<int>(), DecorSource = new List<int>(), PickupSource = new List<int>();
 
         public Level() : this(MapData.Madhouse()) { }
 
@@ -85,6 +89,9 @@ namespace PineappleMadhouse
                             Spawns.Add(new SpawnPoint { Pos = p.Pos, Yaw = p.HasYaw ? p.Yaw : (float)Math.Atan2(p.Pos.X, p.Pos.Z) });
                             SpawnSource.Add(i); break;
                         case PieceType.Decor: Decor.Add(new Decor { Kind = p.Kind, Pos = p.Pos, Yaw = p.Yaw }); DecorSource.Add(i); break;
+                        case PieceType.Pickup:
+                            if (Pickups.Count < MaxPickups) { Pickups.Add(new PickupSpot { Kind = p.Kind, Pos = p.Pos }); PickupSource.Add(i); }
+                            break;
                     }
                 }
             }

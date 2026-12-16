@@ -29,6 +29,12 @@ namespace PineappleMadhouse
             {
                 eye = edCam; camYaw = edYaw; camPitch = edPitch;
             }
+            else if (demoMode == "pickup")
+            {
+                // Close-up of the SMG pickup under the disco platform.
+                eye = new Vector3(1.5f, 1.25f, 2.2f);
+                camYaw = Tuning.YawTo(-eye); camPitch = -0.12f;
+            }
             else if (me != null && demoMode != "top")
             {
                 eye = me.Pos + new Vector3(0, me.Alive ? Tuning.Eye : 0.5f, 0);
@@ -59,13 +65,13 @@ namespace PineappleMadhouse
 
             DrawWorld(view, proj, eye, me);
             if (screen == Screen.Editor) DrawEditorWorld(view, proj);
-            if (me != null && me.Alive && demoMode != "top") DrawViewModel(view, aspect);
+            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup") DrawViewModel(view, aspect);
 
             sb.Begin(samplerState: SamplerState.PointClamp);
             if (screen == Screen.Menu) { if (optionsOpen) DrawOptions(); else DrawMenu(); }
             else if (screen == Screen.Connecting) { Panel(new Rectangle(0, VH / 2 - 30 * UiScale, VW, 60 * UiScale)); TextC(session is ClientSession cs && cs.Connected ? "GETTING THE MAP FROM THE HOST..." : "KNOCKING ON " + addrText + " ...", VH / 2 - 8 * UiScale, 2, Color.White); TextC("ESC TO GIVE UP", VH / 2 + 12 * UiScale, 1, Color.Gray); }
             else if (screen == Screen.Editor) DrawEditorUi(view, proj);
-            else if (me != null) DrawHud(me, view, proj);
+            else if (me != null && demoMode != "pickup") DrawHud(me, view, proj);
             sb.End();
             uiClick = false;
 
@@ -111,6 +117,8 @@ namespace PineappleMadhouse
             foreach (var p in lvl.Pads)
                 batch.Box(Matrix.Identity, new Vector3(p.X - p.Half, p.Y, p.Z - p.Half), new Vector3(p.X + p.Half, p.Y + 0.06f, p.Z + p.Half), Tiles.Pad, new Color(pulse, pulse, pulse));
             foreach (var d in lvl.Decor) DrawDecor(d);
+            ulong up = screen == Screen.Playing ? session.PickupsUp : ulong.MaxValue;
+            for (int i = 0; i < lvl.Pickups.Count; i++) DrawPickup(lvl.Pickups[i], (up >> i & 1) != 0, i);
 
             if (screen == Screen.Playing)
                 foreach (var p in session.Players)
@@ -175,6 +183,82 @@ namespace PineappleMadhouse
             }
         }
 
+        /// <summary>A five-pointed star lying flat, its points out at radius r.</summary>
+        void FlatStar(Vector3 c, float r, float spin, Color col)
+        {
+            float inner = r * 0.42f;
+            for (int i = 0; i < 5; i++)
+            {
+                float a = spin + i * MathHelper.TwoPi / 5, b = a + MathHelper.Pi / 5, z = a - MathHelper.Pi / 5;
+                Vector3 tip = c + new Vector3((float)Math.Sin(a) * r, 0, (float)Math.Cos(a) * r);
+                Vector3 l = c + new Vector3((float)Math.Sin(z) * inner, 0, (float)Math.Cos(z) * inner);
+                Vector3 rr = c + new Vector3((float)Math.Sin(b) * inner, 0, (float)Math.Cos(b) * inner);
+                batch.Quad(c, l, tip, rr, Tiles.White, col);
+            }
+        }
+
+        /// <summary>A pickup: the gun turning slowly and bobbing over a blue star. Once taken, only a faint star shows until it comes back.</summary>
+        void DrawPickup(PickupSpot s, bool there, int index)
+        {
+            Vector3 c = s.Pos + new Vector3(0, 0.03f, 0);
+            float glow = 0.8f + 0.2f * (float)Math.Sin(time * 3 + index);
+            if (!there)
+            {
+                FlatStar(c, 0.9f, 0, new Color(40, 70, 140, 140));
+                return;
+            }
+            FlatStar(c, 1.1f, 0, new Color((int)(120 * glow), (int)(190 * glow), 255));
+            FlatStar(c + new Vector3(0, 0.01f, 0), 0.9f, 0, new Color((int)(25 * glow), (int)(90 * glow), (int)(255 * glow)));
+            float bob = 0.12f * (float)Math.Sin(time * 2.2f + index);
+            // Spin about the middle of the gun, not its grip.
+            Matrix m = Matrix.CreateTranslation(0, -0.02f, 0.15f) * Matrix.CreateScale(2.2f) * Matrix.CreateRotationY(time * 1.1f + index)
+                     * Matrix.CreateTranslation(s.Pos + new Vector3(0, 0.75f + bob, 0));
+            DrawMp5(m, 0);
+        }
+
+        /// <summary>
+        /// A blocky MP5-style submachine gun, about real size. The grip is at the origin and the muzzle points down -Z.
+        /// magDrop slides the magazine out (0 in, 1 all the way out) for the reload.
+        /// </summary>
+        void DrawMp5(Matrix m, float magDrop)
+        {
+            Color steel = new Color(58, 60, 66), black = new Color(26, 26, 30), dark = new Color(40, 41, 46);
+            // Receiver, with the cocking tube running forward over the barrel.
+            batch.Box(m, new Vector3(-0.022f, 0, -0.29f), new Vector3(0.022f, 0.062f, 0.02f), Tiles.White, steel);
+            batch.Box(m, new Vector3(-0.012f, 0.044f, -0.47f), new Vector3(0.012f, 0.07f, -0.29f), Tiles.White, dark);
+            batch.Box(m, new Vector3(0.022f, 0.048f, -0.36f), new Vector3(0.034f, 0.058f, -0.33f), Tiles.White, black); // cocking handle
+            // Fat, flared handguard and the short barrel poking out of it.
+            batch.Box(m, new Vector3(-0.029f, -0.012f, -0.45f), new Vector3(0.029f, 0.046f, -0.29f), Tiles.White, black);
+            batch.Box(m, new Vector3(-0.031f, -0.016f, -0.43f), new Vector3(0.031f, 0.042f, -0.41f), Tiles.White, dark);
+            batch.Box(m, new Vector3(-0.011f, 0.012f, -0.55f), new Vector3(0.011f, 0.034f, -0.45f), Tiles.White, dark);
+            batch.Box(m, new Vector3(-0.016f, 0.008f, -0.52f), new Vector3(0.016f, 0.038f, -0.5f), Tiles.White, dark);  // barrel lugs
+            // Hooded front sight and the drum rear sight.
+            batch.Box(m, new Vector3(-0.02f, 0.07f, -0.47f), new Vector3(-0.014f, 0.105f, -0.45f), Tiles.White, black);
+            batch.Box(m, new Vector3(0.014f, 0.07f, -0.47f), new Vector3(0.02f, 0.105f, -0.45f), Tiles.White, black);
+            batch.Box(m, new Vector3(-0.02f, 0.1f, -0.47f), new Vector3(0.02f, 0.108f, -0.45f), Tiles.White, black);
+            batch.Box(m, new Vector3(-0.003f, 0.07f, -0.462f), new Vector3(0.003f, 0.092f, -0.458f), Tiles.White, black);
+            batch.Box(m, new Vector3(-0.022f, 0.062f, -0.03f), new Vector3(0.022f, 0.1f, 0.012f), Tiles.White, black);
+            // Pistol grip, trigger guard and trigger.
+            Matrix grip = Matrix.CreateRotationX(-0.28f) * m;
+            batch.Box(grip, new Vector3(-0.019f, -0.12f, -0.04f), new Vector3(0.019f, 0.0f, 0.018f), Tiles.White, black);
+            batch.Box(m, new Vector3(-0.012f, -0.05f, -0.11f), new Vector3(0.012f, -0.042f, -0.03f), Tiles.White, black);
+            batch.Box(m, new Vector3(-0.004f, -0.04f, -0.085f), new Vector3(0.004f, 0.0f, -0.075f), Tiles.White, steel);
+            // The banana-curved magazine, raked forward.
+            Matrix mag = Matrix.CreateTranslation(0, -magDrop * 0.3f, 0) * m;
+            batch.Box(mag, new Vector3(-0.013f, -0.07f, -0.215f), new Vector3(0.013f, 0.002f, -0.175f), Tiles.White, black);
+            // Each lower segment hangs from the bottom of the one above, tipped further forward.
+            Matrix mag2 = Matrix.CreateRotationX(0.3f) * Matrix.CreateTranslation(0, -0.07f, -0.195f) * mag;
+            batch.Box(mag2, new Vector3(-0.013f, -0.065f, -0.02f), new Vector3(0.013f, 0.003f, 0.02f), Tiles.White, black);
+            Matrix mag3 = Matrix.CreateRotationX(0.6f) * Matrix.CreateTranslation(0, -0.132f, -0.214f) * mag;
+            batch.Box(mag3, new Vector3(-0.014f, -0.06f, -0.021f), new Vector3(0.014f, 0.003f, 0.021f), Tiles.White, black);
+            // Retractable stock: two struts and a butt plate.
+            batch.Box(m, new Vector3(-0.024f, 0.012f, 0.02f), new Vector3(-0.016f, 0.022f, 0.24f), Tiles.White, steel);
+            batch.Box(m, new Vector3(0.016f, 0.012f, 0.02f), new Vector3(0.024f, 0.022f, 0.24f), Tiles.White, steel);
+            batch.Box(m, new Vector3(-0.024f, 0.042f, 0.02f), new Vector3(-0.016f, 0.05f, 0.24f), Tiles.White, steel);
+            batch.Box(m, new Vector3(0.016f, 0.042f, 0.02f), new Vector3(0.024f, 0.05f, 0.24f), Tiles.White, steel);
+            batch.Box(m, new Vector3(-0.026f, -0.05f, 0.235f), new Vector3(0.026f, 0.07f, 0.255f), Tiles.White, black);
+        }
+
         void DrawPlayer(Player p)
         {
             Color shirt = PlayerColors[p.Id % 8], skin = new Color(246, 196, 40), pants = new Color(60, 60, 90);
@@ -189,8 +273,13 @@ namespace PineappleMadhouse
 
             // Weapon arm: aims with pitch, or chops when swinging.
             float chop = p.SwingAnim > 0 ? (float)Math.Sin((1 - p.SwingAnim / 0.3f) * Math.PI) * 1.6f : 0;
-            Matrix arm = Hinge(1.3f, p.Weapon == Weapon.Rifle ? p.Pitch : 0.9f - chop);
-            if (p.Weapon == Weapon.Rifle)
+            Matrix arm = Hinge(1.3f, p.Weapon != Weapon.Shillelagh ? p.Pitch : 0.9f - chop);
+            if (p.Weapon == Weapon.Smg)
+            {
+                batch.Box(arm, new Vector3(0.28f, 1.18f, -0.5f), new Vector3(0.42f, 1.32f, 0.08f), Tiles.White, skin);
+                DrawMp5(Matrix.CreateScale(1.5f) * Matrix.CreateTranslation(0.35f, 1.2f, -0.45f) * arm, 0);
+            }
+            else if (p.Weapon == Weapon.Rifle)
             {
                 batch.Box(arm, new Vector3(0.28f, 1.18f, -0.5f), new Vector3(0.42f, 1.32f, 0.08f), Tiles.White, skin);
                 batch.Box(arm, new Vector3(0.31f, 1.22f, -1.25f), new Vector3(0.37f, 1.28f, -0.3f), Tiles.Metal, Color.White);
@@ -222,7 +311,24 @@ namespace PineappleMadhouse
             fx.View = Matrix.Identity; fx.World = Matrix.Identity;
             fx.Projection = Matrix.CreatePerspectiveFieldOfView(MathHelper.ToRadians(60), aspect, 0.01f, 10f);
             float bob = (float)Math.Sin(walk) * 0.008f, sway = (float)Math.Cos(walk * 0.5f) * 0.006f;
-            if (weapon == Weapon.Rifle)
+            if (weapon == Weapon.Smg)
+            {
+                // No sights to look down: it lives at the hip. The reload tips it over and swaps the magazine.
+                float rt = smgReloadT > 0 ? 1 - smgReloadT / Tuning.SmgReload : 0;
+                float dip = smgReloadT > 0 ? (float)Math.Sin(rt * Math.PI) : 0;
+                float magDrop = smgReloadT > 0 ? (rt < 0.5f ? MathHelper.Clamp(rt * 4, 0, 1) : MathHelper.Clamp((0.8f - rt) * 4, 0, 1)) : 0;
+                float shake = kick > 0 ? ((float)rng.NextDouble() - 0.5f) * 0.004f * kick : 0;
+                Vector3 hip = new Vector3(0.15f + sway + shake, -0.16f + bob - dip * 0.08f + shake, -0.44f + kick * 0.035f);
+                Matrix m = Matrix.CreateScale(0.85f) * Matrix.CreateRotationZ(dip * 0.6f) * Matrix.CreateRotationX(kick * 0.05f - dip * 0.25f) * Matrix.CreateRotationY(0.04f) * Matrix.CreateTranslation(hip);
+                DrawMp5(m, magDrop);
+                if (muzzleFlash > 0)
+                {
+                    Matrix f = Matrix.CreateRotationZ((float)rng.NextDouble() * 3) * Matrix.CreateTranslation(0, 0.023f, -0.58f) * m;
+                    batch.Box(f, new Vector3(-0.035f, -0.035f, -0.04f), new Vector3(0.035f, 0.035f, 0.02f), Tiles.White, new Color(255, 220, 120));
+                    batch.Box(f, new Vector3(-0.018f, -0.018f, -0.07f), new Vector3(0.018f, 0.018f, 0.02f), Tiles.White, new Color(255, 255, 220));
+                }
+            }
+            else if (weapon == Weapon.Rifle)
             {
                 float dip = reloadT > 0 ? (float)Math.Sin((1 - reloadT / Tuning.ReloadTime) * Math.PI) : 0;
                 Vector3 hip = new Vector3(0.2f + sway, -0.17f + bob - dip * 0.12f, -0.3f + kick * 0.09f);
@@ -355,7 +461,7 @@ namespace PineappleMadhouse
             if (Button(new Rectangle(x + w / 2 + 2 * u, y, w / 2 - 2 * u, h), "QUIT", new Color(90, 30, 50))) pending = Exit;
             Text("V" + GameVersion.Current, 4 * u, VH - 10 * u, 1, new Color(255, 255, 255, 170));
             TextC("WASD MOVE - SPACE JUMP, AGAIN IN MID AIR, HOLD TO BUNNY HOP - SHIFT DASH", VH - 34 * u, 1, Color.White);
-            TextC("CLICK FIRE - RIGHT CLICK ZOOM - R RELOAD - 1 2 OR Q SWAP - TAB SCORES - ESC MENU", VH - 22 * u, 1, Color.White);
+            TextC("CLICK FIRE - RIGHT CLICK ZOOM - R RELOAD - 1 2 3 OR Q SWAP - TAB SCORES - ESC MENU", VH - 22 * u, 1, Color.White);
         }
 
         // ---------------------------------------------------------------- HUD
@@ -382,6 +488,14 @@ namespace PineappleMadhouse
                 // Crosshair and hit marker.
                 Color xc = weapon == Weapon.Rifle && !loaded ? new Color(255, 90, 90) : Color.White;
                 Fill(new Rectangle(cx - u, cy - u, 2 * u, 2 * u), xc);
+                if (weapon == Weapon.Smg)
+                {
+                    // The ticks sit where the spray can land, so they spread out as you hold the trigger.
+                    int gap = 3 * u + (int)(SmgSpreadNow / 0.81f * VH / 2);
+                    Color sc = smgReloadT > 0 ? new Color(255, 90, 90) : Color.White;
+                    Fill(new Rectangle(cx - gap - 5 * u, cy - u / 2, 5 * u, u), sc); Fill(new Rectangle(cx + gap, cy - u / 2, 5 * u, u), sc);
+                    Fill(new Rectangle(cx - u / 2, cy - gap - 5 * u, u, 5 * u), sc); Fill(new Rectangle(cx - u / 2, cy + gap, u, 5 * u), sc);
+                }
                 if (weapon == Weapon.Rifle)
                 {
                     Fill(new Rectangle(cx - 9 * u, cy - u / 2, 5 * u, u), xc); Fill(new Rectangle(cx + 4 * u, cy - u / 2, 5 * u, u), xc);
@@ -398,13 +512,22 @@ namespace PineappleMadhouse
                 Text(me.Health.ToString(), hx + 96 * u, hy - 2 * u, 1, Color.White);
 
                 // Weapon.
-                string wname = weapon == Weapon.Rifle ? "1 BOLT-ACTION RIFLE" : "2 SHILLELAGH";
-                string state = weapon == Weapon.Shillelagh ? "ONE BONK FROM BEHIND" : reloadT > 0 ? "LOADING A ROUND..." : loaded ? "ONE IN THE CHAMBER" : "EMPTY - CLICK OR R TO LOAD";
+                string wname = weapon == Weapon.Rifle ? "1 BOLT-ACTION RIFLE" : weapon == Weapon.Smg ? "3 SUBMACHINE GUN" : "2 SHILLELAGH";
+                string state = weapon == Weapon.Shillelagh ? "ONE BONK FROM BEHIND"
+                    : weapon == Weapon.Smg ? (smgReloadT > 0 ? "NEW MAGAZINE..." : smgMag + " / " + smgSpare + (smgSpare == 0 ? "  LAST MAG" : ""))
+                    : reloadT > 0 ? "LOADING A ROUND..." : loaded ? "ONE IN THE CHAMBER" : "EMPTY - CLICK OR R TO LOAD";
                 int ww = 170 * u, wx = VW - ww - 8 * u;
                 Panel(new Rectangle(wx, hy - 6 * u, ww, 28 * u));
                 Text(wname, wx + 6 * u, hy - 2 * u, 1, new Color(255, 210, 0));
+                if (hasSmg && weapon != Weapon.Smg) Text("3 SMG", wx + ww - TextW("3 SMG", 1) - 6 * u, hy - 2 * u, 1, new Color(70, 140, 255));
                 Text(state, wx + 6 * u, hy + 9 * u, 1, weapon == Weapon.Rifle && !loaded && reloadT <= 0 ? new Color(255, 90, 90) : Color.White);
                 if (reloadT > 0) Fill(new Rectangle(wx, hy + 20 * u, (int)(ww * (1 - reloadT / Tuning.ReloadTime)), 2 * u), new Color(255, 210, 0));
+                if (weapon == Weapon.Smg)
+                {
+                    // One pip per round in the magazine.
+                    if (smgReloadT > 0) Fill(new Rectangle(wx, hy + 20 * u, (int)(ww * (1 - smgReloadT / Tuning.SmgReload)), 2 * u), new Color(255, 210, 0));
+                    else for (int i = 0; i < smgMag; i++) Fill(new Rectangle(wx + ww - 6 * u - (i + 1) * 3 * u + u, hy + 10 * u, 2 * u, 6 * u), new Color(255, 210, 0));
+                }
 
                 // Speed and dash.
                 string sp = ((int)Math.Round(mover.HorizSpeed * 10)).ToString() + " SPEED";

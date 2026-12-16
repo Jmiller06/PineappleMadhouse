@@ -54,6 +54,9 @@ namespace PineappleMadhouse
             ml = new Level(one);
             Check(ml.Ramps.Count == 2 && ml.Ramps[1].MinX == -8 && ml.Ramps[1].MinZ == -6 && ml.Ramps[1].Dir == 2, "two-way rotation puts the copy diagonally opposite");
             Check(ml.Spawns.Count == 1, "a map with no spawns still gets one so a match can start");
+            Check(lvl.Pickups.Count == 1 && lvl.Pickups[0].Pos == Vector3.Zero && back.Pieces.Exists(p => p.Type == PieceType.Pickup), "the built-in map has one SMG pickup in the middle, and it saves and loads");
+            Check(MapData.FromJson("{\"pieces\":[{\"type\":\"pickup\",\"kind\":\"smg\",\"pos\":[3,0,3]},{\"type\":\"pickup\",\"kind\":\"railgun\",\"pos\":[0,0,0]}]}").Pieces.Count == 1,
+                "a pickup this version does not know is skipped");
             Check(MapData.FromJson("{\"pieces\":[{\"type\":\"wat\"},{\"type\":\"box\",\"min\":[0,0,0],\"max\":[1,1,1],\"tile\":\"nope\"},7]}").Pieces.Count == 1, "unknown pieces in a map file are skipped, not fatal");
             var huge = new System.Text.StringBuilder("{\"size\":24,\"pieces\":[");
             for (int i = 0; i < 1500; i++) huge.Append("{\"type\":\"box\",\"min\":[" + (i % 40) + ",0," + (i / 40) + "],\"max\":[" + (i % 40 + 0.5) + ",1," + (i / 40 + 0.5) + "]},");
@@ -107,15 +110,35 @@ namespace PineappleMadhouse
                && Hitbox.RayTest(Vector3.Zero, new Vector3(0, 0.4f, 5), -Vector3.UnitZ, out _) == HitZone.Limb
                && Hitbox.RayTest(Vector3.Zero, new Vector3(0, 2.2f, 5), -Vector3.UnitZ, out _) == HitZone.None, "hit zones: head, chest, limb, miss");
 
+            Console.WriteLine("Pickups and the SMG");
+            Check(SmgKills(HitZone.Head) == 4 && SmgKills(HitZone.Chest) == 6 && SmgKills(HitZone.Limb) == 9, $"smg: 4 headshots, 6 to the chest or 9 anywhere else kill ({SmgKills(HitZone.Head)}, {SmgKills(HitZone.Chest)}, {SmgKills(HitZone.Limb)})");
+            {
+                var pm = Duel(out Player a, out Player v);
+                pm.HandleShot(a, a.EyePos, v.Pos + new Vector3(0, 1.2f, 0), v.Id, HitZone.Chest, Weapon.Smg);
+                Check(v.Health == 100, "no SMG shots without picking one up first");
+                a.Pos = new Vector3(0.5f, 0, -0.4f); pm.Tick(0.01f);
+                bool evt = pm.Events.Exists(e => e.Type == EvType.Pickup && e.A == a.Id); pm.Events.Clear();
+                Check(evt && a.SmgAmmo == Tuning.SmgMag + Tuning.SmgSpare && (pm.PickupsUp & 1) == 0, $"walking over the pickup hands over the SMG with {Tuning.SmgMag + Tuning.SmgSpare} rounds and takes it off the floor");
+                pm.Tick(Tuning.PickupRespawn - 1); Check((pm.PickupsUp & 1) == 0 && a.SmgAmmo == Tuning.SmgMag + Tuning.SmgSpare, "standing on a taken pickup gives nothing more");
+                a.Pos = new Vector3(0, 0, 12); pm.Tick(1.1f); Check((pm.PickupsUp & 1) == 1, $"the pickup comes back after {Tuning.PickupRespawn} s");
+                int fired = 0; v.Pos = new Vector3(0, 0, -30);
+                for (int i = 0; i < 120; i++) { int had = pm.Events.Count; pm.HandleShot(a, a.EyePos, a.EyePos + Vector3.Forward * 5, -1, HitZone.None, Weapon.Smg); if (pm.Events.Count > had) fired++; }
+                Check(fired == Tuning.SmgMag + Tuning.SmgSpare && a.SmgAmmo == 0, $"the host stops counting SMG shots when the ammo runs out ({fired} fired)");
+                a.SmgAmmo = 50; v.Pos = new Vector3(0, 0, 10);
+                for (int i = 0; i < 3; i++) { pm.Tick(Tuning.ReloadTime); pm.HandleShot(v, v.EyePos, a.Pos + new Vector3(0, 1.2f, 0), a.Id, HitZone.Chest); }
+                Check(!a.Alive && a.SmgAmmo == 0, "dying drops the SMG");
+            }
+
             Console.WriteLine("Bots");
             var match = new Match(lvl, 1234);
             for (int i = 0; i < 9; i++) match.AddBot();
             Check(match.Players.Count == 8, "bots stop at 8 players");
-            bool sane = true; int shots = 0, swings = 0, heads = 0, rifleKills = 0;
+            bool sane = true; int shots = 0, swings = 0, heads = 0, rifleKills = 0, smgShots = 0, grabs = 0;
             for (int i = 0; i < 60 * 240; i++)
             {
                 match.Tick(1f / 60f);
-                foreach (var e in match.Events) { if (e.Type == EvType.Shot) shots++; if (e.Type == EvType.Swing) swings++;
+                foreach (var e in match.Events) { if (e.Type == EvType.Shot && e.Kind == (byte)Weapon.Smg) smgShots++; else if (e.Type == EvType.Shot) shots++; if (e.Type == EvType.Swing) swings++;
+                    if (e.Type == EvType.Pickup) grabs++;
                     if (e.Type == EvType.Kill && e.Kind == (byte)KillKind.Headshot) { heads++; rifleKills++; }
                     if (e.Type == EvType.Kill && e.Kind == (byte)KillKind.Rifle) rifleKills++; }
                 match.Events.Clear();
@@ -126,6 +149,7 @@ namespace PineappleMadhouse
             Check(sane, "bots stay inside the arena for 4 minutes");
             Check(shots > 20 && swings > 0 && kills > 3, $"bots fight each other ({shots} shots, {swings} swings, {kills} kills)");
             float headShare = shots == 0 ? 0 : heads / (float)shots;
+            Check(grabs > 0 && smgShots > 0, $"bots pick up the SMG and use it ({grabs} pickups, {smgShots} SMG shots)");
             Check(headShare < 0.1f, $"bots rarely headshot ({heads} headshots from {shots} shots, {headShare:P0}; 0.2.0 bots: 18%)");
             match.EndGame(); int before = shots; match.Tick(1); Check(match.Ended, "end game stops the match");
             match.Restart(); kills = 0; foreach (var p in match.Players) kills += p.Kills;
@@ -164,6 +188,7 @@ namespace PineappleMadhouse
                 client.Fire(new Vector3(1, 4.6f, 1), bot.Pos + new Vector3(0, 1.6f, 0), botId, HitZone.Head);
                 Pump(host, client, () => client.Local.Kills == 1);
                 Check(client.Local.Kills == 1, "guest's headshot is scored by the host and shows on the guest's scoreboard");
+                Check(client.PickupsUp == host.PickupsUp, "which pickups are up reaches the guest");
                 host.EndGame();
                 Pump(host, client, () => client.Ended);
                 Check(client.Ended, "end game reaches the guest");
@@ -235,6 +260,18 @@ namespace PineappleMadhouse
             {
                 match.Tick(Tuning.ReloadTime);
                 match.HandleShot(a, a.EyePos, v.Pos + new Vector3(0, 1.2f, 0), v.Id, zone);
+                if (!v.Alive) return n;
+            }
+            return -1;
+        }
+
+        static int SmgKills(HitZone zone)
+        {
+            var match = Duel(out Player a, out Player v);
+            a.SmgAmmo = 90;
+            for (int n = 1; n <= 20; n++)
+            {
+                match.HandleShot(a, a.EyePos, v.Pos + new Vector3(0, 1.2f, 0), v.Id, zone, Weapon.Smg);
                 if (!v.Alive) return n;
             }
             return -1;

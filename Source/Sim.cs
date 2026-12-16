@@ -4,10 +4,10 @@ using Microsoft.Xna.Framework;
 
 namespace PineappleMadhouse
 {
-    public enum Weapon : byte { Rifle, Shillelagh }
+    public enum Weapon : byte { Rifle, Shillelagh, Smg }
     public enum HitZone : byte { None, Head, Chest, Limb }
-    public enum KillKind : byte { Headshot, Rifle, Bonk, Backstab }
-    public enum EvType : byte { Shot, Swing, Hurt, Kill }
+    public enum KillKind : byte { Headshot, Rifle, Bonk, Backstab, Smg }
+    public enum EvType : byte { Shot, Swing, Hurt, Kill, Pickup }
 
     public struct GameEvent
     {
@@ -30,6 +30,16 @@ namespace PineappleMadhouse
         public const float SwingTime = 0.55f, MeleeRange = 2.5f;
         public const int BonkDamage = 50, BackBonkDamage = 100;
         public const float RespawnTime = 2.5f;
+        // Submachine gun, from a pickup: a 30-round magazine, very fast, sprays, no zoom.
+        public const int SmgMag = 30, SmgSpare = 60;
+        public const float SmgInterval = 0.07f, SmgReload = 1.9f;
+        public const int SmgHead = 30, SmgChest = 18, SmgLimb = 12;
+        /// <summary>Spread in radians: where the first shot lands, and the most it grows to while you hold the trigger.</summary>
+        public const float SmgSpread = 0.03f, SmgBloom = 0.022f, SmgMaxSpread = 0.11f;
+        // Pickups
+        public const float PickupRespawn = 20f, PickupReach = 1.2f;
+
+        public static int SmgDamage(HitZone z) => z == HitZone.Head ? SmgHead : z == HitZone.Chest ? SmgChest : z == HitZone.Limb ? SmgLimb : 0;
 
         public static Vector3 Forward(float yaw) => new Vector3(-(float)Math.Sin(yaw), 0, -(float)Math.Cos(yaw));
         public static Vector3 Right(float yaw) => new Vector3((float)Math.Cos(yaw), 0, -(float)Math.Sin(yaw));
@@ -48,10 +58,12 @@ namespace PineappleMadhouse
         public Vector3 Pos; public float Yaw, Pitch;
         public int Health = 100; public bool Alive = true; public Weapon Weapon;
         public int Kills, Deaths; public byte SpawnSeq;
+        /// <summary>Host only: rounds left in a picked-up SMG, magazine and spares together. 0 means no SMG.</summary>
+        public int SmgAmmo;
         // Presentation only
         public Vector3 RenderPos; public float RenderYaw, WalkPhase, SwingAnim; public bool Seen;
         // Host only
-        public float RespawnTimer, LastShot = -10, LastSwing = -10;
+        public float RespawnTimer, LastShot = -10, LastSwing = -10, LastSmgShot = -10;
         public Mover Mover; public BotBrain Brain; public object Peer;
 
         public Vector3 EyePos => Pos + new Vector3(0, Tuning.Eye, 0);
@@ -260,10 +272,18 @@ namespace PineappleMadhouse
         public bool Ended;
         public float Time;
         public readonly Random Rng;
+        /// <summary>Seconds until each of the level's pickups comes back. 0 means it is there to grab.</summary>
+        public readonly float[] PickupTimer;
+
+        /// <summary>One bit per pickup, set while it is there to grab. Sent to guests in every snapshot.</summary>
+        public ulong PickupsUp
+        {
+            get { ulong b = 0; for (int i = 0; i < PickupTimer.Length; i++) if (PickupTimer[i] <= 0) b |= 1UL << i; return b; }
+        }
 
         static readonly string[] BotNames = { "SIR BONKSALOT", "COL. MANGO", "DJ FLAMINGO", "TIKI TIM", "COCONUT CARL", "LADY GUAVA", "BARON FRUIT", "CAPTAIN CRATE", "PINA COLLIDER", "DUCK NORRIS", "MR. WHIFFY", "LEAFY GREG" };
 
-        public Match(Level level, int seed = 0) { Level = level; Rng = seed == 0 ? new Random() : new Random(seed); }
+        public Match(Level level, int seed = 0) { Level = level; Rng = seed == 0 ? new Random() : new Random(seed); PickupTimer = new float[level.Pickups.Count]; }
 
         public Player Find(int id) { for (int i = 0; i < Players.Count; i++) if (Players[i].Id == id) return Players[i]; return null; }
         public int BotCount { get { int n = 0; foreach (var p in Players) if (p.IsBot) n++; return n; } }
@@ -310,7 +330,7 @@ namespace PineappleMadhouse
                 if (score > bestScore) { bestScore = score; best = s; }
             }
             p.Pos = best.Pos; p.Yaw = best.Yaw; p.Pitch = 0; p.Health = 100; p.Alive = true; p.SpawnSeq++;
-            p.Weapon = Weapon.Rifle;
+            p.Weapon = Weapon.Rifle; p.SmgAmmo = 0;
             p.Mover?.Reset(p.Pos);
             p.Brain?.OnSpawn();
         }
@@ -319,6 +339,7 @@ namespace PineappleMadhouse
         {
             Time += dt;
             if (Ended) return;
+            for (int i = 0; i < PickupTimer.Length; i++) if (PickupTimer[i] > 0) PickupTimer[i] = Math.Max(0, PickupTimer[i] - dt);
             for (int i = 0; i < Players.Count; i++)
             {
                 Player p = Players[i];
@@ -335,20 +356,47 @@ namespace PineappleMadhouse
                     p.Mover.Step(Level, inp, dt);
                     p.Pos = p.Mover.Pos;
                 }
+                TryPickup(p);
             }
         }
 
-        public void HandleShot(Player shooter, Vector3 from, Vector3 to, int victimId, HitZone zone)
+        /// <summary>Hands over any pickup the player is standing on.</summary>
+        void TryPickup(Player p)
+        {
+            for (int i = 0; i < PickupTimer.Length; i++)
+            {
+                if (PickupTimer[i] > 0) continue;
+                Vector3 d = p.Pos - Level.Pickups[i].Pos;
+                if (d.X * d.X + d.Z * d.Z > Tuning.PickupReach * Tuning.PickupReach || d.Y < -1.2f || d.Y > 1.4f) continue;
+                PickupTimer[i] = Tuning.PickupRespawn;
+                p.SmgAmmo = Tuning.SmgMag + Tuning.SmgSpare;
+                if (p.IsBot) p.Brain.OnPickup();
+                Events.Add(new GameEvent { Type = EvType.Pickup, A = p.Id, B = i, Kind = (byte)Level.Pickups[i].Kind, P1 = Level.Pickups[i].Pos });
+            }
+        }
+
+        public void HandleShot(Player shooter, Vector3 from, Vector3 to, int victimId, HitZone zone, Weapon weapon = Weapon.Rifle)
         {
             if (Ended || shooter == null || !shooter.Alive) return;
-            if (Time - shooter.LastShot < Tuning.ReloadTime * 0.8f) return; // nobody reloads that fast
-            shooter.LastShot = Time;
-            Events.Add(new GameEvent { Type = EvType.Shot, A = shooter.Id, P1 = from, P2 = to });
+            bool smg = weapon == Weapon.Smg;
+            if (smg)
+            {
+                // Shots can arrive bunched up over the network, so the SMG is held to its ammo rather than its fire rate.
+                if (shooter.SmgAmmo <= 0) return;
+                shooter.SmgAmmo--; shooter.LastSmgShot = Time;
+            }
+            else
+            {
+                if (Time - shooter.LastShot < Tuning.ReloadTime * 0.8f) return; // nobody reloads that fast
+                shooter.LastShot = Time;
+            }
+            Events.Add(new GameEvent { Type = EvType.Shot, A = shooter.Id, Kind = (byte)weapon, P1 = from, P2 = to });
             Player v = Find(victimId);
             if (v == null || v == shooter || !v.Alive || zone == HitZone.None) return;
             // Light sanity check on what the shooter claims: the shot has to end near the victim.
             if (Vector3.Distance(to, v.Pos + new Vector3(0, 1, 0)) > 4f) return;
-            Damage(v, shooter, Tuning.RifleDamage(zone), zone == HitZone.Head ? KillKind.Headshot : KillKind.Rifle);
+            if (smg) Damage(v, shooter, Tuning.SmgDamage(zone), zone == HitZone.Head ? KillKind.Headshot : KillKind.Smg);
+            else Damage(v, shooter, Tuning.RifleDamage(zone), zone == HitZone.Head ? KillKind.Headshot : KillKind.Rifle);
         }
 
         public void HandleSwing(Player attacker, int victimId)
@@ -371,7 +419,7 @@ namespace PineappleMadhouse
             v.Health = Math.Max(0, v.Health - amount);
             Events.Add(new GameEvent { Type = EvType.Hurt, A = v.Id, B = attacker.Id, Kind = (byte)Math.Min(255, amount), P1 = v.Pos });
             if (v.Health > 0) return;
-            v.Alive = false; v.Deaths++; v.RespawnTimer = Tuning.RespawnTime; attacker.Kills++;
+            v.Alive = false; v.SmgAmmo = 0; v.Deaths++; v.RespawnTimer = Tuning.RespawnTime; attacker.Kills++;
             Events.Add(new GameEvent { Type = EvType.Kill, A = attacker.Id, B = v.Id, Kind = (byte)kind, P1 = v.Pos });
         }
 
@@ -381,6 +429,7 @@ namespace PineappleMadhouse
         {
             Ended = false;
             foreach (var p in Players) { p.Kills = 0; p.Deaths = 0; p.Alive = false; }
+            Array.Clear(PickupTimer, 0, PickupTimer.Length);
             foreach (var p in Players) Spawn(p);
         }
     }
@@ -389,7 +438,8 @@ namespace PineappleMadhouse
     public class BotBrain
     {
         readonly Random rng;
-        Vector3 wander; float repick, strafe, strafeTimer, jumpTimer, aimTime, reaction, reload, swingCd, stuck;
+        Vector3 wander; float repick, strafe, strafeTimer, jumpTimer, aimTime, reaction, reload, swingCd, stuck, burstCd;
+        int burstLeft;
         bool loaded = true, careful;
         Vector3 lastPos, targetLast;
         int targetId = -1;
@@ -406,7 +456,9 @@ namespace PineappleMadhouse
         public BotBrain(Random r) { rng = r; }
         float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
 
-        public void OnSpawn() { loaded = true; reload = 0; aimTime = 0; repick = 0; reaction = R(SpotMin, SpotMax); careful = false; targetId = -1; jumpTimer = R(1, 4); }
+        public void OnPickup() { burstLeft = 0; repick = 0; }
+
+        public void OnSpawn() { burstLeft = 0; loaded = true; reload = 0; aimTime = 0; repick = 0; reaction = R(SpotMin, SpotMax); careful = false; targetId = -1; jumpTimer = R(1, 4); }
 
         /// <summary>Sets up the wait before the next shot, sometimes taking extra time to line it up.</summary>
         void NextShot(float min, float max)
@@ -426,6 +478,12 @@ namespace PineappleMadhouse
             {
                 float span = m.Level.Half - 3;
                 wander = new Vector3(R(-span, span), 0, R(-span, span)); repick = R(2f, 5f);
+                // Now and then, wander over to a pickup that is up for grabs.
+                if (me.SmgAmmo <= 0 && m.PickupTimer.Length > 0 && rng.NextDouble() < 0.3)
+                {
+                    int i = rng.Next(m.PickupTimer.Length);
+                    if (m.PickupTimer[i] <= 0) { wander = m.Level.Pickups[i].Pos; repick = R(4f, 8f); }
+                }
             }
             if (strafeTimer <= 0) { strafe = rng.Next(3) - 1; strafeTimer = R(0.4f, 1.4f); }
 
@@ -468,6 +526,25 @@ namespace PineappleMadhouse
                     {
                         swingCd = R(0.7f, 1.1f);
                         m.HandleSwing(me, rng.NextDouble() < 0.8 ? target.Id : -1);
+                    }
+                }
+                else if (me.SmgAmmo > 0 && best < 28f)
+                {
+                    // Mid range with the SMG: short bursts, and the spray does the rest.
+                    me.Weapon = Weapon.Smg;
+                    aimTime += dt; burstCd -= dt;
+                    if (burstLeft == 0 && aimTime > reaction && err < 0.2f) burstLeft = rng.Next(4, 9);
+                    if (burstLeft > 0 && burstCd <= 0)
+                    {
+                        burstCd = Tuning.SmgInterval * 1.2f;
+                        Vector3 aim = target.Pos + new Vector3(0, 1.1f, 0) - eye;
+                        aim.Normalize();
+                        float spread = (Tuning.SmgSpread * 1.6f + 0.0015f * best) * (1 + Math.Min(targetSpeed, 12f) / 12f * 0.6f);
+                        aim += new Vector3(R(-spread, spread), R(-spread, spread) * 0.8f, R(-spread, spread));
+                        aim.Normalize();
+                        Player hit = Hitbox.Trace(m.Level, m.Players, me.Id, eye, aim, false, out HitZone zone, out Vector3 end);
+                        m.HandleShot(me, eye, end, hit?.Id ?? -1, zone, Weapon.Smg);
+                        if (--burstLeft == 0) { aimTime = 0; NextShot(0.35f, 0.8f); }
                     }
                 }
                 else
