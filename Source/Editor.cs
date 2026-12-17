@@ -18,7 +18,7 @@ namespace PineappleMadhouse
         static readonly int[] BlockTiles =
             { Tiles.Crate, Tiles.Brick, Tiles.Hazard, Tiles.Metal, Tiles.Wood, Tiles.Barrel, Tiles.Cow, Tiles.Disco, Tiles.Tunnel, Tiles.Wall, Tiles.Floor, Tiles.Pineapple, Tiles.Leaf, Tiles.Pad, Tiles.White };
         static readonly float[] GridSizes = { 0.25f, 0.5f, 1f, 2f };
-        static readonly string[] PickupLabels = { "SUBMACHINE GUN", "ROCKET BOOTS", "ROCKET LAUNCHER" };
+        static readonly string[] PickupLabels = { "SUBMACHINE GUN", "ROCKET BOOTS", "ROCKET LAUNCHER", "BODY ARMOR" };
         static readonly string[] DirLabels = { "+X (EAST)", "+Z (SOUTH)", "-X (WEST)", "-Z (NORTH)" };
 
         MapData edMap;

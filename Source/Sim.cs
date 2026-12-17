@@ -41,7 +41,9 @@ namespace PineappleMadhouse
         public const float BoostSpeed = 20f, FlyClimb = 9f, FlyAccel = 30f;
         // Pickups
         public const float PickupRespawn = 20f, PickupReach = 1.2f;
-        public const int PickupSmg = 0, PickupBoots = 1, PickupRocket = 2;
+        public const int PickupSmg = 0, PickupBoots = 1, PickupRocket = 2, PickupArmor = 3;
+        /// <summary>Body armor: an extra 100 points that soak up damage before health does.</summary>
+        public const int MaxArmor = 100;
         // Rocket launcher, from a pickup: 3 rockets. A direct hit kills; the blast hurts enemies nearby and shoves everyone.
         public const int Rockets = 3;
         public const float RocketInterval = 0.9f, RocketSpeed = 30f, RocketLife = 4f;
@@ -94,6 +96,8 @@ namespace PineappleMadhouse
         public int Kills, Deaths; public byte SpawnSeq;
         /// <summary>Host only: rounds left in a picked-up SMG, magazine and spares together. 0 means no SMG.</summary>
         public int SmgAmmo;
+        /// <summary>Body armor left (0 to 100). It takes damage before health does. Sent to everyone so the vest shows.</summary>
+        public int Armor;
         /// <summary>Host only: rockets left in a picked-up launcher. 0 means no launcher.</summary>
         public int RocketAmmo;
         /// <summary>Host only: seconds of rocket boots left.</summary>
@@ -406,7 +410,7 @@ namespace PineappleMadhouse
                 if (score > bestScore) { bestScore = score; best = s; }
             }
             p.Pos = best.Pos; p.Yaw = best.Yaw; p.Pitch = 0; p.Health = 100; p.Alive = true; p.SpawnSeq++;
-            p.Weapon = Weapon.Rifle; p.SmgAmmo = 0; p.RocketAmmo = 0; p.BootsLeft = 0; p.Boots = p.Thrust = false;
+            p.Weapon = Weapon.Rifle; p.SmgAmmo = 0; p.RocketAmmo = 0; p.Armor = 0; p.BootsLeft = 0; p.Boots = p.Thrust = false;
             p.Mover?.Reset(p.Pos);
             p.Brain?.OnSpawn();
         }
@@ -461,6 +465,7 @@ namespace PineappleMadhouse
                 if (PickupTimer[i] > 0 || !InReach(p.Pos, Level.Pickups[i].Pos)) continue;
                 PickupTimer[i] = Tuning.PickupRespawn;
                 int kind = Level.Pickups[i].Kind;
+                if (kind == Tuning.PickupArmor && p.Armor >= Tuning.MaxArmor) continue; // nothing to gain; leave it for someone else
                 Grant(p, kind, Level.Pickups[i].Pos, i, kind == Tuning.PickupRocket ? Tuning.Rockets : Tuning.SmgMag + Tuning.SmgSpare, Tuning.BootsTime);
             }
             for (int i = Drops.Count - 1; i >= 0; i--)
@@ -482,6 +487,10 @@ namespace PineappleMadhouse
             {
                 p.BootsLeft = Math.Max(p.BootsLeft, seconds); p.Boots = true;
                 p.Mover?.GiveBoots(p.BootsLeft);
+            }
+            else if (kind == Tuning.PickupArmor)
+            {
+                p.Armor = Tuning.MaxArmor;
             }
             else if (kind == Tuning.PickupRocket)
             {
@@ -544,7 +553,7 @@ namespace PineappleMadhouse
             // Light sanity check on what the shooter claims: the shot has to end near the victim.
             if (Vector3.Distance(to, v.Pos + new Vector3(0, 1, 0)) > 4f) return;
             if (smg) Damage(v, shooter, Tuning.SmgDamage(zone), zone == HitZone.Head ? KillKind.Headshot : KillKind.Smg);
-            else Damage(v, shooter, Tuning.RifleDamage(zone), zone == HitZone.Head ? KillKind.Headshot : KillKind.Rifle);
+            else Damage(v, shooter, Tuning.RifleDamage(zone), zone == HitZone.Head ? KillKind.Headshot : KillKind.Rifle, pierce: zone == HitZone.Head);
         }
 
         public void HandleSwing(Player attacker, int victimId)
@@ -613,7 +622,7 @@ namespace PineappleMadhouse
                 if (!p.Alive) continue;
                 if (p.IsBot) p.Mover.Vel += Tuning.BlastKick(at, p.Pos);
                 if (owner == null || p == owner) continue;
-                if (p == direct) { Damage(p, owner, 200, KillKind.Rocket); continue; }
+                if (p == direct) { Damage(p, owner, 200, KillKind.Rocket, pierce: true); continue; }
                 Vector3 chest = p.Pos + new Vector3(0, 1.1f, 0);
                 float dist = Vector3.Distance(at, chest);
                 if (dist >= Tuning.BlastRadius || !Level.LineOfSight(at + Vector3.Normalize(chest - at) * 0.1f, chest)) continue;
@@ -621,13 +630,18 @@ namespace PineappleMadhouse
             }
         }
 
-        void Damage(Player v, Player attacker, int amount, KillKind kind)
+        /// <summary>Hurts a player. Armor soaks it up first, unless the hit pierces armor (a rifle headshot or a direct rocket hit), which kills outright.</summary>
+        void Damage(Player v, Player attacker, int amount, KillKind kind, bool pierce = false)
         {
-            v.Health = Math.Max(0, v.Health - amount);
+            if (pierce) amount = Math.Max(amount, v.Health + v.Armor);
+            // Armor soaks up the hit first; whatever gets past it comes off health.
+            int soaked = pierce ? 0 : Math.Min(v.Armor, amount);
+            v.Armor -= soaked;
+            v.Health = Math.Max(0, v.Health - (amount - soaked));
             Events.Add(new GameEvent { Type = EvType.Hurt, A = v.Id, B = attacker.Id, Kind = (byte)Math.Min(255, amount), P1 = v.Pos });
             if (v.Health > 0) return;
             DropItems(v);
-            v.Alive = false; v.SmgAmmo = 0; v.RocketAmmo = 0; v.BootsLeft = 0; v.Boots = v.Thrust = false; v.Deaths++; v.RespawnTimer = Tuning.RespawnTime; attacker.Kills++;
+            v.Alive = false; v.SmgAmmo = 0; v.RocketAmmo = 0; v.Armor = 0; v.BootsLeft = 0; v.Boots = v.Thrust = false; v.Deaths++; v.RespawnTimer = Tuning.RespawnTime; attacker.Kills++;
             Events.Add(new GameEvent { Type = EvType.Kill, A = attacker.Id, B = v.Id, Kind = (byte)kind, P1 = v.Pos });
         }
 
@@ -689,13 +703,13 @@ namespace PineappleMadhouse
         {
             where = Vector3.Zero;
             Vector3 pick = Vector3.Zero;
-            bool wantSmg = me.SmgAmmo < Tuning.SmgMag * 2, wantBoots = me.BootsLeft < 8, wantRocket = me.RocketAmmo == 0;
-            if (!wantSmg && !wantBoots && !wantRocket) return false;
+            bool wantSmg = me.SmgAmmo < Tuning.SmgMag * 2, wantBoots = me.BootsLeft < 8, wantRocket = me.RocketAmmo == 0, wantArmor = me.Armor < 50;
+            if (!wantSmg && !wantBoots && !wantRocket && !wantArmor) return false;
             float bestCost = 45f;
             bool found = false;
             void Consider(int kind, Vector3 at, float lasts)
             {
-                if (kind == Tuning.PickupBoots ? !wantBoots : kind == Tuning.PickupRocket ? !wantRocket : !wantSmg) return;
+                if (kind == Tuning.PickupBoots ? !wantBoots : kind == Tuning.PickupRocket ? !wantRocket : kind == Tuning.PickupArmor ? !wantArmor : !wantSmg) return;
                 Vector3 d = at - me.Pos;
                 if (!Reachable(m.Level, me, at)) return;
                 float cost = (float)Math.Sqrt(d.X * d.X + d.Z * d.Z) + Math.Max(0, d.Y) * 3;

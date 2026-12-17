@@ -54,10 +54,10 @@ namespace PineappleMadhouse
             ml = new Level(one);
             Check(ml.Ramps.Count == 2 && ml.Ramps[1].MinX == -8 && ml.Ramps[1].MinZ == -6 && ml.Ramps[1].Dir == 2, "two-way rotation puts the copy diagonally opposite");
             Check(ml.Spawns.Count == 1, "a map with no spawns still gets one so a match can start");
-            Check(lvl.Pickups.Count == 3 && lvl.Pickups[0].Pos == Vector3.Zero && lvl.Pickups[0].Kind == Tuning.PickupSmg
+            Check(lvl.Pickups.Count == 7 && lvl.Pickups.FindAll(p => p.Kind == Tuning.PickupArmor).Count == 4 && lvl.Pickups[0].Pos == Vector3.Zero && lvl.Pickups[0].Kind == Tuning.PickupSmg
                 && lvl.Pickups[1].Pos == new Vector3(0, 3, 0) && lvl.Pickups[1].Kind == Tuning.PickupBoots
                 && lvl.Pickups[2].Kind == Tuning.PickupRocket && lvl.Pickups[2].Pos.Y > 10
-                && back.Pieces.FindAll(p => p.Type == PieceType.Pickup).Count == 3, "the built-in map has an SMG under the platform, rocket boots on top and a rocket launcher up high, and they save and load");
+                && back.Pieces.FindAll(p => p.Type == PieceType.Pickup).Count == 4, "the built-in map has an SMG under the platform, rocket boots on top, a rocket launcher up high and armor on each walkway, and they save and load");
             Check(MapData.FromJson("{\"pieces\":[{\"type\":\"pickup\",\"kind\":\"smg\",\"pos\":[3,0,3]},{\"type\":\"pickup\",\"kind\":\"railgun\",\"pos\":[0,0,0]}]}").Pieces.Count == 1,
                 "a pickup this version does not know is skipped");
             Check(MapData.FromJson("{\"pieces\":[{\"type\":\"wat\"},{\"type\":\"box\",\"min\":[0,0,0],\"max\":[1,1,1],\"tile\":\"nope\"},7]}").Pieces.Count == 1, "unknown pieces in a map file are skipped, not fatal");
@@ -161,6 +161,27 @@ namespace PineappleMadhouse
                 Fly(pm, a, v.Pos + new Vector3(0, 1.1f, 0));
                 var rd = pm.Drops.Find(d => d.Kind == Tuning.PickupRocket);
                 Check(!v.Alive && rd != null && rd.Ammo == 2, "a dropped launcher keeps its rockets");
+            }
+
+            Console.WriteLine("Body armor");
+            {
+                var pm = Duel(out Player a, out Player v);
+                v.Pos = new Vector3(22, 3, 0); pm.Tick(0.01f);
+                Check(v.Armor == 100 && pm.Events.Exists(e => e.Type == EvType.Pickup && e.Kind == Tuning.PickupArmor), "walking over the armor gives 100 armor");
+                v.Pos = new Vector3(0, 0, 10);
+                for (int i = 0; i < 2; i++) { pm.Tick(Tuning.ReloadTime); pm.HandleShot(a, a.EyePos, v.Pos + new Vector3(0, 1.2f, 0), v.Id, HitZone.Chest); }
+                Check(v.Alive && v.Armor == 0 && v.Health == 100, "it soaks up damage before health: two chest shots only strip it");
+                Check(Kills(HitZone.Chest) == 2, "without armor two chest shots still kill");
+                v.Armor = 100; pm.Tick(Tuning.ReloadTime); pm.HandleShot(a, a.EyePos, v.Pos + new Vector3(0, 1.6f, 0), v.Id, HitZone.Head);
+                Check(!v.Alive, "a rifle headshot kills through armor");
+                pm.Tick(Tuning.RespawnTime + 0.1f); v.Pos = new Vector3(0, 0, 10); v.Armor = 100;
+                a.SmgAmmo = 10; pm.HandleShot(a, a.EyePos, v.Pos, v.Id, HitZone.Head, Weapon.Smg);
+                Check(v.Alive && v.Armor == 100 - Tuning.SmgHead && v.Health == 100, "SMG headshots are soaked by armor like any other SMG hit");
+                a.RocketAmmo = 1; v.Armor = 100; pm.Tick(Tuning.RocketInterval);
+                pm.FireRocket(a, a.EyePos, v.Pos + new Vector3(0, 1.1f, 0) - a.EyePos);
+                for (int i = 0; i < 240 && pm.Rockets.Count > 0; i++) pm.Tick(1f / 120f);
+                Check(!v.Alive, "a direct rocket hit kills through armor");
+                Check(v.Armor == 0, "armor is gone after dying");
             }
 
             Console.WriteLine("Rocket boots");

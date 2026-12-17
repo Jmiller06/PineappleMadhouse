@@ -38,6 +38,8 @@ Strafing in the air while turning builds speed, the way it does in the old arena
 
 - **Rocket launcher (pickup).** Three rockets, about a second apart. A direct hit kills outright; a near miss does splash damage to enemies within 4 m (85 right next to the blast, down to 15 at the edge, and walls block it). The blast shoves everyone nearby, you included, so you can rocket jump, but your own rockets never hurt you. If you die holding it, it drops with the rockets it had left. In Madhouse it floats high over the big pineapple: you need the rocket boots to reach it.
 
+- **Body armor (pickup, yellow star).** Adds 100 armor on top of your 100 health, and you wear a vest until it's used up. Armor takes damage before health does, so a full set means two rifle chest shots only strip it. It doesn't save you from a rifle headshot or a direct rocket hit: those still kill. In Madhouse there's one on each side walkway.
+
 ### Rocket boots (pickup)
 
 Steel-toed work boots with space-shuttle boosters, hovering over a green star. They last 30 seconds and hold 3 seconds of fuel, which tops back up while you're on the ground and off the boost. Hold **Shift** to keep a dash going at boost speed, or double jump and keep holding **Space** to fly straight up. Flames and smoke blast out of the back while they fire. If you die wearing them, they drop where you fell, still counting down, and vanish when their time runs out. An invisible barrier above the outer walls keeps fliers in the arena.

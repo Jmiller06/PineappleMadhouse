@@ -185,7 +185,7 @@ namespace PineappleMadhouse
                 foreach (var p in Match.Players)
                 {
                     w.Put((byte)p.Id); w.Put((byte)((p.Alive ? 1 : 0) | (p.IsBot ? 2 : 0) | ((int)p.Weapon << 2) | (p.Boots ? 16 : 0) | (p.Thrust ? 32 : 0)));
-                    w.Put((byte)p.Health); w.Put((short)p.Kills); w.Put((short)p.Deaths); w.Put(p.SpawnSeq);
+                    w.Put((byte)p.Health); w.Put((byte)p.Armor); w.Put((short)p.Kills); w.Put((short)p.Deaths); w.Put(p.SpawnSeq);
                     w.Put(p.Pos); w.Put(p.Yaw); w.Put(p.Pitch); w.Put(p.Name, 16);
                 }
                 w.Put(PickupsUp);
@@ -303,12 +303,12 @@ namespace PineappleMadhouse
                     foreach (var p in players) p.Seen = false;
                     for (int i = 0; i < n; i++)
                     {
-                        int id = r.GetByte(); int flags = r.GetByte(); int health = r.GetByte(); int kills = r.GetShort(), deaths = r.GetShort();
+                        int id = r.GetByte(); int flags = r.GetByte(); int health = r.GetByte(); int armor = r.GetByte(); int kills = r.GetShort(), deaths = r.GetShort();
                         byte seq = r.GetByte(); Vector3 pos = r.GetV3(); float yaw = r.GetFloat(), pitch = r.GetFloat(); string nm = r.GetString(16);
                         Player p = Find(id);
                         bool fresh = p == null;
                         if (fresh) { p = new Player { Id = id, SpawnSeq = (byte)(seq - 1), RenderPos = pos, RenderYaw = yaw }; players.Add(p); }
-                        p.Seen = true; p.Name = nm; p.Alive = (flags & 1) != 0; p.IsBot = (flags & 2) != 0; p.Health = health; p.Kills = kills; p.Deaths = deaths;
+                        p.Seen = true; p.Name = nm; p.Alive = (flags & 1) != 0; p.IsBot = (flags & 2) != 0; p.Health = health; p.Armor = armor; p.Kills = kills; p.Deaths = deaths;
                         if (id == LocalId)
                         {
                             // We own our own movement. The host only places us when we (re)spawn.

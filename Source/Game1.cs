@@ -67,7 +67,7 @@ namespace PineappleMadhouse
         string nameText = "PLAYER", addrText = "127.0.0.1", menuError = "";
         int focus;
 
-        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup|boots|rocket|drops|blast|launcher] [frames]: renders a frame to a file and exits. Used for testing.
+        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup|boots|rocket|drops|blast|launcher|armor] [frames]: renders a frame to a file and exits. Used for testing.
         readonly string demoPath, demoMode = "game";
         readonly int demoFrames = 240;
         int frame;
@@ -114,7 +114,7 @@ namespace PineappleMadhouse
             else if (demoPath != null && demoMode != "menu")
             {
                 StartHost(false);
-                if (demoMode == "rocket") session.AddBot();
+                if (demoMode == "rocket" || demoMode == "armor") session.AddBot();
                 else if (demoMode == "drops")
                 {
                     // Screenshot: what a player who died holding both pickups leaves behind.
@@ -234,6 +234,13 @@ namespace PineappleMadhouse
         void UpdatePlaying(float dt)
         {
             session.Update(dt);
+            if (demoMode == "armor" && session.Players.Count > 1)
+            {
+                // Screenshot: the armor pickup on a walkway, and a bot wearing some next to it.
+                Player b = session.Players[1];
+                b.Armor = 100; b.Alive = true; b.Weapon = Weapon.Rifle;
+                b.Pos = b.RenderPos = new Vector3(22.2f, 3, -2.3f); b.Yaw = b.RenderYaw = -2.2f; b.Pitch = 0;
+            }
             if (demoMode == "rocket" && session.Players.Count > 1)
             {
                 // Screenshot: a bot hovering on its rocket boots, seen from the side.
@@ -535,8 +542,13 @@ namespace PineappleMadhouse
                 case EvType.Pickup:
                 {
                     bool bootsUp = e.Kind == Tuning.PickupBoots;
-                    for (int i = 0; i < 24; i++) Burst(e.P1 + new Vector3(0, 1f, 0), 1, bootsUp ? new Color(80, 230, 90) : new Color(70, 140, 255), 4f);
-                    if (e.A == me.Id && e.Kind == Tuning.PickupRocket)
+                    for (int i = 0; i < 24; i++) Burst(e.P1 + new Vector3(0, 1f, 0), 1, bootsUp ? new Color(80, 230, 90) : e.Kind == Tuning.PickupArmor ? new Color(255, 215, 40) : new Color(70, 140, 255), 4f);
+                    if (e.A == me.Id && e.Kind == Tuning.PickupArmor)
+                    {
+                        bannerText = "BODY ARMOR! +100"; bannerT = 2;
+                        sfx.Play(sfx.Pickup, 1, -0.4f);
+                    }
+                    else if (e.A == me.Id && e.Kind == Tuning.PickupRocket)
                     {
                         int got = e.P2.X > 0 ? (int)e.P2.X : Tuning.Rockets;
                         bool fresh = rockets == 0;

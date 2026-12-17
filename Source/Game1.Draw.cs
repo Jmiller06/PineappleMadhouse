@@ -29,6 +29,11 @@ namespace PineappleMadhouse
             {
                 eye = edCam; camYaw = edYaw; camPitch = edPitch;
             }
+            else if (demoMode == "armor")
+            {
+                eye = new Vector3(19.6f, 4.9f, 2.6f);
+                camYaw = Tuning.YawTo(new Vector3(22.1f, 4.0f, -1f) - eye); camPitch = -0.3f;
+            }
             else if (demoMode == "launcher")
             {
                 // Close-up of the rocket launcher floating high over the arena.
@@ -82,13 +87,13 @@ namespace PineappleMadhouse
 
             DrawWorld(view, proj, eye, me);
             if (screen == Screen.Editor) DrawEditorWorld(view, proj);
-            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup" && demoMode != "drops" && demoMode != "launcher" && demoMode != "boots" && demoMode != "rocket") DrawViewModel(view, aspect);
+            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup" && demoMode != "drops" && demoMode != "launcher" && demoMode != "armor" && demoMode != "boots" && demoMode != "rocket") DrawViewModel(view, aspect);
 
             sb.Begin(samplerState: SamplerState.PointClamp);
             if (screen == Screen.Menu) { if (optionsOpen) DrawOptions(); else DrawMenu(); }
             else if (screen == Screen.Connecting) { Panel(new Rectangle(0, VH / 2 - 30 * UiScale, VW, 60 * UiScale)); TextC(session is ClientSession cs && cs.Connected ? "GETTING THE MAP FROM THE HOST..." : "KNOCKING ON " + addrText + " ...", VH / 2 - 8 * UiScale, 2, Color.White); TextC("ESC TO GIVE UP", VH / 2 + 12 * UiScale, 1, Color.Gray); }
             else if (screen == Screen.Editor) DrawEditorUi(view, proj);
-            else if (me != null && demoMode != "pickup" && demoMode != "drops" && demoMode != "boots" && demoMode != "rocket" && demoMode != "launcher") DrawHud(me, view, proj);
+            else if (me != null && demoMode != "pickup" && demoMode != "drops" && demoMode != "boots" && demoMode != "rocket" && demoMode != "launcher" && demoMode != "armor") DrawHud(me, view, proj);
             sb.End();
             uiClick = false;
 
@@ -230,7 +235,7 @@ namespace PineappleMadhouse
         void DrawPickup(PickupSpot s, bool there, int index)
         {
             Vector3 c = s.Pos + new Vector3(0, 0.03f, 0);
-            Color fill = s.Kind == Tuning.PickupBoots ? new Color(30, 200, 50) : new Color(25, 90, 255);
+            Color fill = StarFill(s.Kind);
             if (!there)
             {
                 FlatStar(c, 0.9f, 0, new Color(fill.R / 3, fill.G / 3, fill.B / 3, 140));
@@ -246,7 +251,8 @@ namespace PineappleMadhouse
             Vector3 c = s.Pos + new Vector3(0, 0.03f, 0);
             float glow = 0.8f + 0.2f * (float)Math.Sin(time * 3 + index);
             bool boots = s.Kind == Tuning.PickupBoots;
-            Color rim = boots ? new Color(150, 255, 140) : new Color(120, 190, 255), fill = boots ? new Color(30, 200, 50) : new Color(25, 90, 255);
+            bool armor = s.Kind == Tuning.PickupArmor;
+            Color rim = boots ? new Color(150, 255, 140) : armor ? new Color(255, 240, 150) : new Color(120, 190, 255), fill = StarFill(s.Kind);
             FlatStar(c, 1.1f * starSize, 0, new Color(rim.ToVector3() * glow));
             FlatStar(c + new Vector3(0, 0.01f, 0), 0.9f * starSize, 0, new Color(fill.ToVector3() * glow));
             float bob = 0.12f * (float)Math.Sin(time * 2.2f + index);
@@ -256,6 +262,13 @@ namespace PineappleMadhouse
                 Matrix b = Matrix.CreateTranslation(0, 0, 0.03f) * Matrix.CreateScale(1.9f) * Matrix.CreateRotationY(spin) * Matrix.CreateTranslation(s.Pos + new Vector3(0, 0.45f + bob, 0));
                 DrawBoot(Matrix.CreateTranslation(-0.17f, 0, 0) * b, -1, false);
                 DrawBoot(Matrix.CreateTranslation(0.17f, 0, 0) * b, 1, false);
+                return;
+            }
+            if (armor)
+            {
+                Matrix vm = Matrix.CreateTranslation(0, -1.05f, 0) * Matrix.CreateScale(1.25f) * Matrix.CreateRotationY(spin)
+                          * Matrix.CreateTranslation(s.Pos + new Vector3(0, 1.0f + bob, 0));
+                DrawVest(vm);
                 return;
             }
             if (s.Kind == Tuning.PickupRocket)
@@ -313,6 +326,32 @@ namespace PineappleMadhouse
                 batch.Box(nz, new Vector3(-0.034f, -0.034f, 0.08f), new Vector3(0.034f, 0.034f, 0.08f + len), Tiles.White, new Color(255, 120, 20));
                 batch.Box(nz, new Vector3(-0.02f, -0.02f, 0.07f), new Vector3(0.02f, 0.02f, 0.08f + len * 0.6f), Tiles.White, new Color(255, 240, 160));
             }
+        }
+
+        /// <summary>Star colours: green for power-ups you wear for a while, yellow for armor, blue for weapons.</summary>
+        static Color StarFill(int kind) => kind == Tuning.PickupBoots ? new Color(30, 200, 50) : kind == Tuning.PickupArmor ? new Color(240, 190, 20) : new Color(25, 90, 255);
+
+        /// <summary>
+        /// A tactical vest sized to fit over a player's torso (which spans y 0.75 to 1.38 at the origin): front and back
+        /// plates, shoulder straps, a row of pouches and a big yellow ARMOR patch.
+        /// </summary>
+        void DrawVest(Matrix m)
+        {
+            Color tan = new Color(150, 132, 92), dark = new Color(96, 84, 58), strap = new Color(60, 52, 38), patch = new Color(250, 210, 40);
+            batch.Box(m, new Vector3(-0.31f, 0.8f, -0.2f), new Vector3(0.31f, 1.34f, -0.16f), Tiles.White, tan);   // front plate
+            batch.Box(m, new Vector3(-0.31f, 0.8f, 0.16f), new Vector3(0.31f, 1.34f, 0.2f), Tiles.White, tan);     // back plate
+            batch.Box(m, new Vector3(-0.31f, 0.8f, -0.16f), new Vector3(-0.29f, 1.2f, 0.16f), Tiles.White, dark);  // side panels
+            batch.Box(m, new Vector3(0.29f, 0.8f, -0.16f), new Vector3(0.31f, 1.2f, 0.16f), Tiles.White, dark);
+            batch.Box(m, new Vector3(-0.24f, 1.34f, -0.2f), new Vector3(-0.12f, 1.4f, 0.2f), Tiles.White, strap);  // shoulder straps
+            batch.Box(m, new Vector3(0.12f, 1.34f, -0.2f), new Vector3(0.24f, 1.4f, 0.2f), Tiles.White, strap);
+            for (int i = 0; i < 3; i++)
+            {
+                float x = -0.27f + i * 0.19f;
+                batch.Box(m, new Vector3(x, 0.84f, -0.25f), new Vector3(x + 0.16f, 1.0f, -0.2f), Tiles.White, dark); // magazine pouches
+                batch.Box(m, new Vector3(x + 0.02f, 0.98f, -0.255f), new Vector3(x + 0.14f, 1.02f, -0.2f), Tiles.White, strap);
+            }
+            batch.Box(m, new Vector3(-0.15f, 1.12f, -0.205f), new Vector3(0.15f, 1.24f, -0.2f), Tiles.White, patch);
+            batch.Box(m, new Vector3(-0.15f, 1.0f, 0.2f), new Vector3(0.15f, 1.16f, 0.205f), Tiles.White, patch);
         }
 
         /// <summary>
@@ -420,6 +459,7 @@ namespace PineappleMadhouse
                 DrawBoot(Matrix.CreateTranslation(0.135f, -0.01f, 0) * Hinge(0.75f, -swing), 1, p.Thrust);
             }
             batch.Box(root, new Vector3(-0.28f, 0.75f, -0.16f), new Vector3(0.28f, 1.38f, 0.16f), Tiles.Shirt, shirt);
+            if (p.Armor > 0) DrawVest(root);
             batch.Box(Hinge(1.33f, -swing * 0.6f), new Vector3(-0.42f, 0.8f, -0.08f), new Vector3(-0.28f, 1.36f, 0.08f), Tiles.White, skin);
 
             // Weapon arm: aims with pitch, or chops when swinging.
@@ -686,6 +726,12 @@ namespace PineappleMadhouse
                 Fill(new Rectangle(hx, hy + 8 * u, 120 * u, 8 * u), new Color(0, 0, 0, 160));
                 Fill(new Rectangle(hx, hy + 8 * u, 120 * u * me.Health / 100, 8 * u), me.Health > 50 ? new Color(120, 255, 100) : me.Health > 25 ? new Color(255, 210, 0) : new Color(255, 70, 70));
                 Text(me.Health.ToString(), hx + 96 * u, hy - 2 * u, 1, Color.White);
+                if (me.Armor > 0)
+                {
+                    // Armor: a yellow bar under the juice, and its number beside the juice's.
+                    Fill(new Rectangle(hx, hy + 17 * u, 120 * u * me.Armor / Tuning.MaxArmor, 3 * u), new Color(250, 210, 40));
+                    Text("+" + me.Armor, hx + 58 * u, hy - 2 * u, 1, new Color(250, 210, 40));
+                }
 
                 // Rocket boots: time left and fuel.
                 if (mover.Boots > 0)
