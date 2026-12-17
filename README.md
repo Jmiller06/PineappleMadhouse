@@ -1,6 +1,6 @@
 # Pineapple Madhouse
 
-A multiplayer arena FPS with an emphasis on mobility and arcadey action. This is the first prototype: one map and an editor for making more, two weapons plus SMG, rocket launcher and rocket-boot pickups, bots, and player-hosted games for 1 to 8 players.
+A multiplayer arena FPS with an emphasis on mobility and arcadey action. This is the first prototype: two maps (the Madhouse, and the big, lopsided Junkyard Heights) and an editor for making more, two weapons plus SMG, rocket launcher and rocket-boot pickups, bots, and player-hosted games for 1 to 8 players.
 
 Built with C# and [MonoGame](https://monogame.net/) (DesktopGL). All textures, the font and the sounds are generated in code, so there is no content pipeline to set up.
 
@@ -73,6 +73,17 @@ Good to know:
 - A host only lets in players on the same version, and tells the others which version each side has.
 - A copy run with `dotnet run` (not installed) never updates itself, and `--no-update` turns the check off. It uses [Velopack](https://velopack.io) (`Source/Updater.cs`, `.github/workflows/release.yml`).
 
+## Junkyard Heights
+
+A large map (68 m across) that ships with the game. No symmetry: every corner is different, there is cover everywhere, and most of the fighting happens on several levels at once.
+
+- **The spire** in the middle is 14 m tall. Jump up the spiral of ledges for the rocket launcher on top.
+- **The tower** in the north west has a long ramp up its side, a jump pad to its second tier (rocket boots up there) and a tunnel through its base. A girder runs from its top east to a sniper nest.
+- **The scaffold** in the north east climbs in three stages to a hut with an SMG inside, past a platform of barrels. The big jump pad below shortcuts straight up.
+- **The catwalk** along the south wall is reached from the bridge off the tower or a jump pad.
+- **The container yard** in the south east, with barrels around it.
+- **Hidden:** armor deep in the tower's tunnel, an SMG inside a closed container (door on its east side), and armor in a secret room under the catwalk, through a narrow gap in its brick front.
+
 ## Map editor
 
 Pick **Map editor** on the main menu. It opens whichever map the menu is showing, so use the arrows next to the map name first if you want to start from a different one.
@@ -96,9 +107,11 @@ You fly around the arena and build it out of six kinds of piece: boxes, ramps, j
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+S | Save |
 | F5 | Play the map right now. F5 or Esc brings you back. |
-| Esc | Map menu: name, arena size, wall height, open another map, new map, exit |
+| Esc | Map menu: name, arena size (with NORMAL and LARGE presets), wall height, open another map, new map or new large map, exit |
 
 Maps are small JSON files, one piece per line, so they are easy to read and to edit by hand. The editor saves them to your own maps folder (`%APPDATA%\PineappleMadhouse\Maps` on Windows, `~/.config/PineappleMadhouse/Maps` on Linux); the map menu has a button that opens it. To ship a map with the game, copy its file into the `Maps` folder of this repo.
+
+Arenas come in two preset sizes: **NORMAL** is the Madhouse's 48 m across, and **LARGE** is 68 m across, about twice the floor, with 14 m walls. The + and - buttons still set any size in between or beyond.
 
 To play on a map, pick it with the arrows on the main menu and host. The host sends the map to everyone who joins, so the other players do not need the file.
 

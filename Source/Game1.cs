@@ -68,7 +68,8 @@ namespace PineappleMadhouse
         int focus;
 
         // --demo <png> [game|top|score|pause|menu|editor|smg|pickup|boots|rocket|drops|blast|launcher|armor|barrels|kaboom] [frames]: renders a frame to a file and exits. Used for testing.
-        readonly string demoPath, demoMode = "game";
+        readonly string demoPath, demoMode = "game", demoMapFile;
+        readonly float[] demoCam;
         readonly int demoFrames = 240;
         int frame;
         RenderTarget2D demoTarget;
@@ -87,6 +88,17 @@ namespace PineappleMadhouse
                 if (d + 2 < args.Length) demoMode = args[d + 2];
                 if (d + 3 < args.Length) int.TryParse(args[d + 3], out demoFrames);
                 IsFixedTimeStep = true;
+                // Screenshot helpers: --map <file.json> plays on another map, --cam x,y,z,yaw,pitch fixes the camera.
+                int mi = Array.IndexOf(args, "--map");
+                if (mi >= 0 && mi + 1 < args.Length) demoMapFile = args[mi + 1];
+                int ci = Array.IndexOf(args, "--cam");
+                if (ci >= 0 && ci + 1 < args.Length)
+                {
+                    var c = args[ci + 1].Split(',');
+                    var v = new float[5];
+                    for (int i = 0; i < 5 && i < c.Length; i++) float.TryParse(c[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v[i]);
+                    demoCam = v;
+                }
             }
             noUpdate = demoPath != null || Array.IndexOf(args, "--no-update") >= 0;
             settings = demoPath != null ? new Settings() : Settings.Load();
@@ -105,12 +117,12 @@ namespace PineappleMadhouse
             fx = new BasicEffect(GraphicsDevice) { TextureEnabled = true, VertexColorEnabled = true, LightingEnabled = false, Texture = atlas };
             sfx = new Sfx { Settings = settings };
             maps = MapLibrary.List();
-            menuMap = MapData.Madhouse();
+            menuMap = demoMapFile != null ? MapData.FromJson(System.IO.File.ReadAllText(demoMapFile)) : MapData.Madhouse();
             menuLevel = new Level(menuMap);
             ShowLevel(menuLevel);
             Window.TextInput += OnTextInput;
             if (!noUpdate) updater.Start();
-            if (demoMode == "editor") OpenEditor(MapData.Madhouse());
+            if (demoMode == "editor") OpenEditor(menuMap.Clone());
             else if (demoPath != null && demoMode != "menu")
             {
                 StartHost(false);

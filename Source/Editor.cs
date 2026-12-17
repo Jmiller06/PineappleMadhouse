@@ -146,11 +146,16 @@ namespace PineappleMadhouse
             catch (Exception) { EdSay("COULD NOT READ " + e.Name); }
         }
 
-        void EdNew()
+        /// <summary>Half-widths of the two arena sizes the editor offers for a new map. A large arena has about twice the floor of a normal one.</summary>
+        public const float NormalSize = 24, LargeSize = 34;
+
+
+        void EdNew(bool large)
         {
-            if (!EdConfirm("new")) return;
+            if (!EdConfirm(large ? "newlarge" : "new")) return;
             EdPush();
-            edMap = new MapData { Name = "UNTITLED", Symmetry = Symmetry.Rotate4, Size = 24, WallHeight = 7 };
+            edMap = new MapData { Name = "UNTITLED", Symmetry = Symmetry.Rotate4, Size = large ? LargeSize : NormalSize, WallHeight = large ? 14 : 7 };
+            edCam = new Vector3(0, edMap.Size * 1.1f, edMap.Size * 1.45f); edYaw = 0; edPitch = -0.62f;
             edMap.Pieces.Add(new Piece { Type = PieceType.Spawn, Pos = new Vector3(12, 0, 12) });
             edMap.Pieces.Add(new Piece { Type = PieceType.Spawn, Pos = new Vector3(4, 0, 16) });
             edSel = -1; EdRebuild(false); edDirty = false; edMenu = false;
@@ -847,6 +852,10 @@ namespace PineappleMadhouse
             y += h + 8 * u;
 
             Text("ARENA " + F(edMap.Size * 2) + " M ACROSS", x, y + 5 * u, 1, Color.White);
+            // Quick sizes: normal (like Madhouse) or large (about twice the floor). Fine-tune with - and +.
+            int qx = x + w - 2 * h - 8 * u - 2 * (44 * u + 4 * u);
+            if (SmallButton(new Rectangle(qx, y, 44 * u, h), "NORMAL", edMap.Size == NormalSize)) pending = () => { EdPush(); edMap.Size = NormalSize; EdRebuild(); };
+            if (SmallButton(new Rectangle(qx + 48 * u, y, 44 * u, h), "LARGE", edMap.Size == LargeSize)) pending = () => { EdPush(); edMap.Size = LargeSize; edMap.WallHeight = Math.Max(edMap.WallHeight, 14); EdRebuild(); };
             if (SmallButton(new Rectangle(x + w - 2 * h - 4 * u, y, h, h), "-")) pending = () => { EdPush(); edMap.Size = Math.Max(8, edMap.Size - 2); EdRebuild(); };
             if (SmallButton(new Rectangle(x + w - h, y, h, h), "+")) pending = () => { EdPush(); edMap.Size = Math.Min(120, edMap.Size + 2); EdRebuild(); };
             y += h + 4 * u;
@@ -864,7 +873,8 @@ namespace PineappleMadhouse
                 if (SmallButton(new Rectangle(x, y, w, 14 * u), label)) pending = () => EdLoad(e);
                 y += 16 * u;
             }
-            if (SmallButton(new Rectangle(x, y, w, 14 * u), edConfirm == "new" ? "UNSAVED! CLICK AGAIN FOR A NEW MAP" : "+ NEW EMPTY MAP")) pending = EdNew;
+            if (SmallButton(new Rectangle(x, y, hw, 14 * u), edConfirm == "new" ? "UNSAVED! CLICK AGAIN" : "+ NEW MAP")) pending = () => EdNew(false);
+            if (SmallButton(new Rectangle(x + hw + 4 * u, y, hw, 14 * u), edConfirm == "newlarge" ? "UNSAVED! CLICK AGAIN" : "+ NEW LARGE MAP")) pending = () => EdNew(true);
             y += 24 * u;
 
             if (SmallButton(new Rectangle(x, y, hw, h), "BACK TO EDITING")) pending = () => edMenu = false;

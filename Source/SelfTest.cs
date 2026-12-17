@@ -342,6 +342,35 @@ namespace PineappleMadhouse
             match.Restart(); kills = 0; foreach (var p in match.Players) kills += p.Kills;
             Check(!match.Ended && kills == 0, "new game clears the scoreboard");
 
+            Console.WriteLine("Shipped maps");
+            string[] shipped = System.IO.Directory.Exists(MapLibrary.BundledDir) ? System.IO.Directory.GetFiles(MapLibrary.BundledDir, "*.json") : new string[0];
+            Check(shipped.Length > 0, $"maps ship with the game ({shipped.Length} in {MapLibrary.BundledDir})");
+            foreach (var f in shipped)
+            {
+                var md = MapData.FromJson(System.IO.File.ReadAllText(f));
+                var ml2 = new Level(md);
+                string nm = System.IO.Path.GetFileName(f);
+                var badSpawns = new System.Collections.Generic.List<string>();
+                foreach (var s in ml2.Spawns) if (ml2.Collides(s.Pos) || Math.Abs(ml2.FloorBelow(s.Pos) - s.Pos.Y) > 0.05f) badSpawns.Add(s.Pos.ToString());
+                Check(ml2.Spawns.Count >= 8 && badSpawns.Count == 0, $"{nm}: {ml2.Spawns.Count} spawns, all standing on a floor in the open {string.Join(" ", badSpawns)}");
+                var badPicks = new System.Collections.Generic.List<string>();
+                foreach (var pk in ml2.Pickups) if (ml2.Collides(pk.Pos) || pk.Pos.Y - ml2.FloorBelow(pk.Pos) > 0.6f) badPicks.Add(pk.Pos.ToString());
+                Check(ml2.Pickups.Count > 0 && badPicks.Count == 0, $"{nm}: {ml2.Pickups.Count} pickups, all with room to stand on them {string.Join(" ", badPicks)}");
+                var bm = new Match(ml2, 77);
+                for (int i = 0; i < 8; i++) bm.AddBot();
+                bool inside = true; int bgrabs = 0, bkills = 0; float lim = md.Size + 0.01f;
+                for (int i = 0; i < 60 * 180; i++)
+                {
+                    bm.Tick(1f / 60f);
+                    foreach (var e in bm.Events) if (e.Type == EvType.Pickup) bgrabs++;
+                    bm.Events.Clear();
+                    foreach (var p in bm.Players)
+                        if (!NetX.Finite(p.Pos) || Math.Abs(p.Pos.X) > lim || Math.Abs(p.Pos.Z) > lim || p.Pos.Y < -0.01f || p.Pos.Y > 80) inside = false;
+                }
+                foreach (var p in bm.Players) bkills += p.Kills;
+                Check(inside && bkills > 0 && bgrabs > 0, $"{nm}: 8 bots stay inside for 3 minutes, fight and grab pickups ({bkills} kills, {bgrabs} pickups)");
+            }
+
             Console.WriteLine("Settings");
             string setPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pm-settings-" + Guid.NewGuid().ToString("N") + ".json");
             new Settings { Name = "Duck Norris", Address = "10.0.0.7", Master = 0.4f, Weapons = 2f, Hits = float.NaN }.Save(setPath);

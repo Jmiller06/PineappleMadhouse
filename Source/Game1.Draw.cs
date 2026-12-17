@@ -62,6 +62,11 @@ namespace PineappleMadhouse
                 eye = new Vector3(1.5f, 1.25f, 2.2f);
                 camYaw = Tuning.YawTo(-eye); camPitch = -0.12f;
             }
+            else if (demoCam != null)
+            {
+                eye = new Vector3(demoCam[0], demoCam[1], demoCam[2]);
+                camYaw = MathHelper.ToRadians(demoCam[3]); camPitch = MathHelper.ToRadians(demoCam[4]);
+            }
             else if (me != null && demoMode != "top")
             {
                 eye = me.Pos + new Vector3(0, me.Alive ? Tuning.Eye : 0.5f, 0);
@@ -72,7 +77,8 @@ namespace PineappleMadhouse
             {
                 // Lazy orbit for the menu.
                 float a = demoMode == "top" ? 0.6f : time * 0.12f;
-                float r = demoMode == "top" ? 40 : 30, h = demoMode == "top" ? 34 : 14;
+                float scale = (shownLevel?.Half ?? 24) / 24f;
+                float r = (demoMode == "top" ? 40 : 30) * scale, h = (demoMode == "top" ? 34 : 14) * scale;
                 eye = new Vector3((float)Math.Sin(a) * r, h, (float)Math.Cos(a) * r);
                 camYaw = Tuning.YawTo(-eye); camPitch = -(float)Math.Atan2(h - 2, r);
             }
