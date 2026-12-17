@@ -10,13 +10,13 @@ using Microsoft.Xna.Framework;
 
 namespace PineappleMadhouse
 {
-    public enum PieceType { Box, Ramp, Pad, Spawn, Decor }
+    public enum PieceType { Box, Ramp, Pad, Spawn, Decor, Pickup, Barrel }
 
     /// <summary>How the pieces you place are copied around the centre of the arena.</summary>
     public enum Symmetry { None, Mirror, Mirror4, Rotate2, Rotate4 }
 
     /// <summary>
-    /// One thing placed in a map. Boxes and ramps use Min and Max. Pads, spawns and decor are points and use Pos.
+    /// One thing placed in a map. Boxes and ramps use Min and Max. Pads, spawns, decor and pickups are points and use Pos.
     /// A ramp is a solid wedge whose top rises toward Dir (0 +X, 1 +Z, 2 -X, 3 -Z) from Min.Y to Max.Y.
     /// </summary>
     public class Piece
@@ -116,6 +116,8 @@ namespace PineappleMadhouse
         public static readonly string[] TileNames =
             { "white", "floor", "brick", "crate", "hazard", "pineapple", "leaf", "metal", "barrel", "disco", "pad", "wood", "cow", "face", "shirt", "sun", "wall", "tunnel" };
         public static readonly string[] DecorNames = { "flamingo", "cone", "duck", "pineapple" };
+        /// <summary>What a pickup hands out, by Kind (see Tuning.PickupSmg, PickupBoots, PickupRocket and PickupArmor).</summary>
+        public static readonly string[] PickupNames = { "smg", "boots", "rocket", "armor" };
         public static readonly string[] DirNames = { "+x", "+z", "-x", "-z" };
         static readonly string[] SymNames = { "none", "mirror", "mirror4", "rotate2", "rotate4" };
 
@@ -159,6 +161,12 @@ namespace PineappleMadhouse
                         break;
                     case PieceType.Decor:
                         o["kind"] = DecorNames[p.Kind]; o["pos"] = V(p.Pos); o["yaw"] = R(p.Yaw);
+                        break;
+                    case PieceType.Pickup:
+                        o["kind"] = PickupNames[p.Kind]; o["pos"] = V(p.Pos);
+                        break;
+                    case PieceType.Barrel:
+                        o["pos"] = V(p.Pos);
                         break;
                 }
                 pieces.Add(o);
@@ -228,6 +236,15 @@ namespace PineappleMadhouse
                             case "decor":
                                 p.Type = PieceType.Decor; p.Pos = GetV(o["pos"], Vector3.Zero);
                                 p.Kind = IndexOf(DecorNames, GetS(o["kind"]), 0); p.Yaw = GetF(o["yaw"], 0);
+                                break;
+                            case "pickup":
+                                // A pickup this version does not know is left out rather than turned into an SMG.
+                                p.Type = PieceType.Pickup; p.Pos = GetV(o["pos"], Vector3.Zero);
+                                p.Kind = IndexOf(PickupNames, GetS(o["kind"]), -1);
+                                if (p.Kind < 0) continue;
+                                break;
+                            case "barrel":
+                                p.Type = PieceType.Barrel; p.Pos = GetV(o["pos"], Vector3.Zero);
                                 break;
                             default: continue;
                         }
@@ -310,13 +327,22 @@ namespace PineappleMadhouse
             Box(13, 0, 11.5f, 14, 1, 12.5f, Tiles.Crate);
             Box(15, 0, 8, 20, 1.4f, 8.6f, Tiles.Hazard);
             Box(17, 0, 17, 19, 4.5f, 19, Tiles.Cow);
-            Box(9, 0, 16, 9.9f, 1.2f, 16.9f, Tiles.Barrel);
-            Box(7.6f, 0, 16.4f, 8.5f, 1.2f, 17.3f, Tiles.Barrel);
+            // Exploding barrels, in pairs so one sets off the other.
+            m.Pieces.Add(new Piece { Type = PieceType.Barrel, Pos = new Vector3(9.45f, 0, 16.45f) });
+            m.Pieces.Add(new Piece { Type = PieceType.Barrel, Pos = new Vector3(8.05f, 0, 16.85f) });
             // Side walkway with a tunnel beneath it, running along each outer wall.
             Box(20, 2.6f, -10, 24, 3, 10, Tiles.Metal);
             Box(20, 0, -10, 20.4f, 2.6f, -1.5f, Tiles.Tunnel);
             Box(20, 0, 1.5f, 20.4f, 2.6f, 10, Tiles.Tunnel);
             Ramp(20, 0, 10, 24, 3, 18, 3, Tiles.Hazard);
+            // A submachine gun under the disco platform, right in the middle of the crossfire.
+            m.Pieces.Add(new Piece { Type = PieceType.Pickup, Pos = new Vector3(0, 0, 0) });
+            // Rocket boots on top of the disco platform: whoever holds the high ground gets to fly.
+            m.Pieces.Add(new Piece { Type = PieceType.Pickup, Kind = Tuning.PickupBoots, Pos = new Vector3(0, 3, 0) });
+            // And the rocket launcher floating high over the big pineapple: you need the boots to reach it.
+            m.Pieces.Add(new Piece { Type = PieceType.Pickup, Kind = Tuning.PickupRocket, Pos = new Vector3(0, 14.5f, 0) });
+            // Body armor in the middle of each side walkway, right over the tunnel entrance.
+            m.Pieces.Add(new Piece { Type = PieceType.Pickup, Kind = Tuning.PickupArmor, Pos = new Vector3(22, 3, 0) });
             // Corner jump pads and spawns.
             m.Pieces.Add(new Piece { Type = PieceType.Pad, Pos = new Vector3(21.5f, 0, 21.5f), Size = 1.3f, Boost = 14.5f });
             m.Pieces.Add(new Piece { Type = PieceType.Spawn, Pos = new Vector3(15, 0, 15) });

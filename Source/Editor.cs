@@ -12,19 +12,20 @@ namespace PineappleMadhouse
     /// </summary>
     public partial class Game1
     {
-        enum Tool { Select, Box, Ramp, Pad, Spawn, Decor }
+        enum Tool { Select, Box, Ramp, Pad, Spawn, Decor, Pickup, Barrel }
 
-        static readonly string[] ToolNames = { "SELECT", "BOX", "RAMP", "PAD", "SPAWN", "DECOR" };
+        static readonly string[] ToolNames = { "SELECT", "BOX", "RAMP", "PAD", "SPAWN", "DECOR", "PICKUP", "BARREL" };
         static readonly int[] BlockTiles =
             { Tiles.Crate, Tiles.Brick, Tiles.Hazard, Tiles.Metal, Tiles.Wood, Tiles.Barrel, Tiles.Cow, Tiles.Disco, Tiles.Tunnel, Tiles.Wall, Tiles.Floor, Tiles.Pineapple, Tiles.Leaf, Tiles.Pad, Tiles.White };
         static readonly float[] GridSizes = { 0.25f, 0.5f, 1f, 2f };
+        static readonly string[] PickupLabels = { "SUBMACHINE GUN", "ROCKET BOOTS", "ROCKET LAUNCHER", "BODY ARMOR" };
         static readonly string[] DirLabels = { "+X (EAST)", "+Z (SOUTH)", "-X (WEST)", "-Z (NORTH)" };
 
         MapData edMap;
         Level edLevel;
         Vector3 edCam; float edYaw, edPitch;
         Tool edTool = Tool.Box;
-        int edSel = -1, edGridIx = 1, edTile = Tiles.Crate, edRampTile = Tiles.Hazard, edDir, edDecor;
+        int edSel = -1, edGridIx = 1, edTile = Tiles.Crate, edRampTile = Tiles.Hazard, edDir, edDecor, edPickup;
         float edHeight = 2f;
         float EdGrid => GridSizes[edGridIx];
         readonly List<string> edUndo = new List<string>(), edRedo = new List<string>();
@@ -145,11 +146,16 @@ namespace PineappleMadhouse
             catch (Exception) { EdSay("COULD NOT READ " + e.Name); }
         }
 
-        void EdNew()
+        /// <summary>Half-widths of the two arena sizes the editor offers for a new map. A large arena has about twice the floor of a normal one.</summary>
+        public const float NormalSize = 24, LargeSize = 34;
+
+
+        void EdNew(bool large)
         {
-            if (!EdConfirm("new")) return;
+            if (!EdConfirm(large ? "newlarge" : "new")) return;
             EdPush();
-            edMap = new MapData { Name = "UNTITLED", Symmetry = Symmetry.Rotate4, Size = 24, WallHeight = 7 };
+            edMap = new MapData { Name = "UNTITLED", Symmetry = Symmetry.Rotate4, Size = large ? LargeSize : NormalSize, WallHeight = large ? 14 : 7 };
+            edCam = new Vector3(0, edMap.Size * 1.1f, edMap.Size * 1.45f); edYaw = 0; edPitch = -0.62f;
             edMap.Pieces.Add(new Piece { Type = PieceType.Spawn, Pos = new Vector3(12, 0, 12) });
             edMap.Pieces.Add(new Piece { Type = PieceType.Spawn, Pos = new Vector3(4, 0, 16) });
             edSel = -1; EdRebuild(false); edDirty = false; edMenu = false;
@@ -274,7 +280,7 @@ namespace PineappleMadhouse
                 if (Pressed(Keys.D) && EdSelected != null) EdDuplicate();
                 return;
             }
-            Keys[] toolKeys = { Keys.D1, Keys.D2, Keys.D3, Keys.D4, Keys.D5, Keys.D6 };
+            Keys[] toolKeys = { Keys.D1, Keys.D2, Keys.D3, Keys.D4, Keys.D5, Keys.D6, Keys.D7, Keys.D8 };
             for (int i = 0; i < toolKeys.Length; i++) if (Pressed(toolKeys[i])) { edTool = (Tool)i; if (edTool != Tool.Select) edSel = -1; }
             if (Pressed(Keys.Y)) { EdPush(); edMap.Symmetry = (Symmetry)(((int)edMap.Symmetry + 1) % 5); EdRebuild(); EdSay("SYMMETRY: " + MapData.SymmetryLabel(edMap.Symmetry)); }
             if (Pressed(Keys.G)) { edGridIx = (edGridIx + 1) % GridSizes.Length; EdSay("GRID " + EdGrid.ToString("0.##") + " M"); }
@@ -296,6 +302,7 @@ namespace PineappleMadhouse
                 if (cycle != 0)
                 {
                     if (edTool == Tool.Decor) edDecor = (edDecor + cycle + MapData.DecorNames.Length) % MapData.DecorNames.Length;
+                    else if (edTool == Tool.Pickup) edPickup = (edPickup + cycle + MapData.PickupNames.Length) % MapData.PickupNames.Length;
                     else if (edTool == Tool.Ramp) edRampTile = NextTile(edRampTile, cycle);
                     else edTile = NextTile(edTile, cycle);
                 }
@@ -348,6 +355,7 @@ namespace PineappleMadhouse
                 {
                     if (solid) sel.Tile = NextTile(sel.Tile, cycle);
                     else if (sel.Type == PieceType.Decor) sel.Kind = (sel.Kind + cycle + MapData.DecorNames.Length) % MapData.DecorNames.Length;
+                    else if (sel.Type == PieceType.Pickup) sel.Kind = (sel.Kind + cycle + MapData.PickupNames.Length) % MapData.PickupNames.Length;
                 }
                 if (rotate)
                 {
@@ -459,7 +467,7 @@ namespace PineappleMadhouse
                     break;
                 default:
                 {
-                    var p = new Piece { Type = edTool == Tool.Pad ? PieceType.Pad : edTool == Tool.Spawn ? PieceType.Spawn : PieceType.Decor, Pos = edCursor, Kind = edDecor };
+                    var p = new Piece { Type = EdPointType, Pos = edCursor, Kind = edTool == Tool.Decor ? edDecor : edTool == Tool.Pickup ? edPickup : 0 };
                     if (p.Type == PieceType.Decor && p.Kind == 3) p.Pos += new Vector3(0, 8, 0); // the big pineapple floats
                     if (!EdRoom()) break;
                     EdPush(); edMap.Pieces.Add(p); edSel = edMap.Pieces.Count - 1; EdRebuild();
@@ -467,6 +475,9 @@ namespace PineappleMadhouse
                 }
             }
         }
+
+        /// <summary>The kind of piece a click places with the current point tool (pad, spawn, decor or pickup).</summary>
+        PieceType EdPointType => edTool == Tool.Pad ? PieceType.Pad : edTool == Tool.Spawn ? PieceType.Spawn : edTool == Tool.Pickup ? PieceType.Pickup : edTool == Tool.Barrel ? PieceType.Barrel : PieceType.Decor;
 
         /// <summary>The box or ramp being dragged out, or null if the drag is not a usable size.</summary>
         Piece EdDraftSolid()
@@ -504,6 +515,8 @@ namespace PineappleMadhouse
             for (int i = 0; i < L.Ramps.Count; i++) { var r = L.Ramps[i]; Try(new Vector3(r.MinX, r.BaseY, r.MinZ), new Vector3(r.MaxX, r.TopY, r.MaxZ), L.RampSource[i]); }
             for (int i = 0; i < L.Pads.Count; i++) { var p = L.Pads[i]; Try(new Vector3(p.X - p.Half, p.Y, p.Z - p.Half), new Vector3(p.X + p.Half, p.Y + 0.3f, p.Z + p.Half), L.PadSource[i]); }
             for (int i = 0; i < L.Spawns.Count; i++) { var s = L.Spawns[i].Pos; Try(s + new Vector3(-0.5f, 0, -0.5f), s + new Vector3(0.5f, 1.9f, 0.5f), L.SpawnSource[i]); }
+            for (int i = 0; i < L.Barrels.Count; i++) Try(L.Barrels[i].Min, L.Barrels[i].Max, L.BarrelSource[i]);
+            for (int i = 0; i < L.Pickups.Count; i++) { var s = L.Pickups[i].Pos; Try(s + new Vector3(-0.8f, 0, -0.8f), s + new Vector3(0.8f, 1.5f, 0.8f), L.PickupSource[i]); }
             for (int i = 0; i < L.Decor.Count; i++)
             {
                 var d = L.Decor[i]; float r = d.Kind == 3 ? 1.5f : 0.6f, h = d.Kind == 3 ? 5.6f : 2f;
@@ -574,6 +587,8 @@ namespace PineappleMadhouse
                     Vector3 min = p.Min, max = p.Max;
                     if (p.Type == PieceType.Pad) { min -= new Vector3(p.Size, 0, p.Size); max += new Vector3(p.Size, 0.2f, p.Size); }
                     else if (p.Type == PieceType.Spawn) { min -= new Vector3(0.5f, 0, 0.5f); max += new Vector3(0.5f, 1.9f, 0.5f); }
+                    else if (p.Type == PieceType.Pickup) { min -= new Vector3(0.8f, 0, 0.8f); max += new Vector3(0.8f, 1.5f, 0.8f); }
+                    else if (p.Type == PieceType.Barrel) { min -= new Vector3(Level.BarrelR, 0, Level.BarrelR); max += new Vector3(Level.BarrelR, Level.BarrelH, Level.BarrelR); }
                     else if (p.Type == PieceType.Decor) { float r = p.Kind == 3 ? 1.5f : 0.6f; min -= new Vector3(r, 0, r); max += new Vector3(r, p.Kind == 3 ? 5.6f : 2f, r); }
                     EdOutline(min - new Vector3(0.02f), max + new Vector3(0.02f), first ? 0.05f : 0.025f, first ? yellow : new Color(255, 230, 60, 140));
                     first = false;
@@ -589,7 +604,7 @@ namespace PineappleMadhouse
                     if (!edDrawing) { edDragA = edDragB = edCursor; edPlaneY = edCursor.Y; }
                     ghost = EdDraftSolid();
                 }
-                else ghost = new Piece { Type = edTool == Tool.Pad ? PieceType.Pad : edTool == Tool.Spawn ? PieceType.Spawn : PieceType.Decor, Pos = edCursor, Size = 1.3f };
+                else ghost = new Piece { Type = EdPointType, Pos = edCursor, Size = 1.3f };
                 bool first = true;
                 foreach (var (q, flip) in MapData.Copies(edMap.Symmetry))
                 {
@@ -613,6 +628,8 @@ namespace PineappleMadhouse
                     }
                     else if (p.Type == PieceType.Pad) batch.Box(Matrix.Identity, p.Pos - new Vector3(1.3f, 0, 1.3f), p.Pos + new Vector3(1.3f, 0.1f, 1.3f), Tiles.White, c);
                     else if (p.Type == PieceType.Spawn) EdSpawnMarker(p.Pos, (float)Math.Atan2(p.Pos.X, p.Pos.Z), c);
+                    else if (p.Type == PieceType.Pickup) FlatStar(p.Pos + new Vector3(0, 0.05f, 0), 1.1f, 0, c);
+                    else if (p.Type == PieceType.Barrel) batch.Box(Matrix.Identity, p.Pos - new Vector3(Level.BarrelR, 0, Level.BarrelR), p.Pos + new Vector3(Level.BarrelR, Level.BarrelH, Level.BarrelR), Tiles.White, c);
                     else batch.Box(Matrix.Identity, p.Pos - new Vector3(0.4f, 0, 0.4f), p.Pos + new Vector3(0.4f, 1.5f, 0.4f), Tiles.White, c);
                     first = false;
                 }
@@ -686,13 +703,13 @@ namespace PineappleMadhouse
             Text(edMap.Name + (edDirty ? " *" : ""), x, y, 1, Color.White); y += 14 * u;
 
             int bw = (w - 4 * u) / 2, bh = 14 * u;
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < ToolNames.Length; i++)
             {
                 var r = new Rectangle(x + (i % 2) * (bw + 4 * u), y + (i / 2) * (bh + 3 * u), bw, bh);
                 int ti = i;
                 if (SmallButton(r, (i + 1) + " " + ToolNames[i], edTool == (Tool)i)) pending = () => { edTool = (Tool)ti; if (edTool != Tool.Select) edSel = -1; };
             }
-            y += 3 * (bh + 3 * u) + 4 * u;
+            y += (ToolNames.Length + 1) / 2 * (bh + 3 * u) + 4 * u;
             Text("SYMMETRY (Y)", x, y, 1, cyan); y += 10 * u;
             if (SmallButton(new Rectangle(x, y, w, bh), MapData.SymmetryLabel(edMap.Symmetry)))
                 pending = () => { EdPush(); edMap.Symmetry = (Symmetry)(((int)edMap.Symmetry + 1) % 5); EdRebuild(); };
@@ -723,6 +740,12 @@ namespace PineappleMadhouse
                         break;
                     case PieceType.Decor:
                         Text(MapData.DecorNames[sel.Kind].ToUpperInvariant() + "  [ ]", x, y, 1, Color.White); y += 10 * u;
+                        break;
+                    case PieceType.Pickup:
+                        Text(PickupLabels[sel.Kind] + "  [ ]", x, y, 1, Color.White); y += 10 * u;
+                        break;
+                    case PieceType.Barrel:
+                        Text("EXPLODING BARREL", x, y, 1, Color.White); y += 10 * u;
                         break;
                 }
                 Text("AT " + F(sel.Min.X) + ", " + F(sel.Min.Y) + ", " + F(sel.Min.Z), x, y, 1, grey); y += 14 * u;
@@ -759,6 +782,13 @@ namespace PineappleMadhouse
                     case Tool.Spawn:
                         help = new[] { "CLICK TO PLACE A SPAWN.", "8 IN TOTAL IS PLENTY." };
                         break;
+                    case Tool.Pickup:
+                        Text(PickupLabels[edPickup] + "  [ ]", x, y, 1, Color.White); y += 10 * u;
+                        help = new[] { "CLICK TO PLACE A PICKUP.", "[ ] CHANGES WHICH ONE.", "IT COMES BACK " + (int)Tuning.PickupRespawn + " S", "AFTER SOMEONE GRABS IT." };
+                        break;
+                    case Tool.Barrel:
+                        help = new[] { "CLICK TO PLACE AN EXPLODING", "BARREL. SHOOT IT, OR BLOW", "IT UP WITH ANOTHER ONE.", "IT COMES BACK " + (int)Tuning.BarrelRespawn + " S LATER." };
+                        break;
                     default:
                         help = new[] { "CLICK A PIECE TO SELECT IT,", "THEN DRAG IT OR USE THE KEYS." };
                         break;
@@ -772,7 +802,7 @@ namespace PineappleMadhouse
             const string keys = "RIGHT MOUSE: LOOK - WASD: FLY - E Q: UP DOWN - T: TOP VIEW - CTRL+Z: UNDO";
             Text(keys, panel.Right + (VW - panel.Right - TextW(keys, 1)) / 2, VH - 12 * u, 1, new Color(255, 255, 255, 200));
             int blocked = 0; foreach (var s in edLevel.Spawns) if (edLevel.Collides(s.Pos)) blocked++;
-            int count = edLevel.Boxes.Count + edLevel.Ramps.Count + edLevel.Pads.Count + edLevel.Decor.Count + edLevel.Spawns.Count - 5;
+            int count = edLevel.Boxes.Count + edLevel.Ramps.Count + edLevel.Pads.Count + edLevel.Decor.Count + edLevel.Spawns.Count + edLevel.Pickups.Count + edLevel.Barrels.Count - 5;
             Text(edMap.Pieces.Count + " PIECES, " + count + " WITH COPIES", x, by, 1, Color.White); by += 10 * u;
             bool noSpawn = edLevel.SpawnSource.Count > 0 && edLevel.SpawnSource[0] < 0;
             Text(noSpawn ? "NO SPAWNS YET" : edLevel.Spawns.Count + " SPAWNS" + (blocked > 0 ? ", " + blocked + " BLOCKED" : ""), x, by, 1,
@@ -822,6 +852,10 @@ namespace PineappleMadhouse
             y += h + 8 * u;
 
             Text("ARENA " + F(edMap.Size * 2) + " M ACROSS", x, y + 5 * u, 1, Color.White);
+            // Quick sizes: normal (like Madhouse) or large (about twice the floor). Fine-tune with - and +.
+            int qx = x + w - 2 * h - 8 * u - 2 * (44 * u + 4 * u);
+            if (SmallButton(new Rectangle(qx, y, 44 * u, h), "NORMAL", edMap.Size == NormalSize)) pending = () => { EdPush(); edMap.Size = NormalSize; EdRebuild(); };
+            if (SmallButton(new Rectangle(qx + 48 * u, y, 44 * u, h), "LARGE", edMap.Size == LargeSize)) pending = () => { EdPush(); edMap.Size = LargeSize; edMap.WallHeight = Math.Max(edMap.WallHeight, 14); EdRebuild(); };
             if (SmallButton(new Rectangle(x + w - 2 * h - 4 * u, y, h, h), "-")) pending = () => { EdPush(); edMap.Size = Math.Max(8, edMap.Size - 2); EdRebuild(); };
             if (SmallButton(new Rectangle(x + w - h, y, h, h), "+")) pending = () => { EdPush(); edMap.Size = Math.Min(120, edMap.Size + 2); EdRebuild(); };
             y += h + 4 * u;
@@ -839,7 +873,8 @@ namespace PineappleMadhouse
                 if (SmallButton(new Rectangle(x, y, w, 14 * u), label)) pending = () => EdLoad(e);
                 y += 16 * u;
             }
-            if (SmallButton(new Rectangle(x, y, w, 14 * u), edConfirm == "new" ? "UNSAVED! CLICK AGAIN FOR A NEW MAP" : "+ NEW EMPTY MAP")) pending = EdNew;
+            if (SmallButton(new Rectangle(x, y, hw, 14 * u), edConfirm == "new" ? "UNSAVED! CLICK AGAIN" : "+ NEW MAP")) pending = () => EdNew(false);
+            if (SmallButton(new Rectangle(x + hw + 4 * u, y, hw, 14 * u), edConfirm == "newlarge" ? "UNSAVED! CLICK AGAIN" : "+ NEW LARGE MAP")) pending = () => EdNew(true);
             y += 24 * u;
 
             if (SmallButton(new Rectangle(x, y, hw, h), "BACK TO EDITING")) pending = () => edMenu = false;

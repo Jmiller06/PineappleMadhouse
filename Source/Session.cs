@@ -42,6 +42,12 @@ namespace PineappleMadhouse
         public string Notice;         // non-fatal info for the HUD
         public float NoticeLeft = float.PositiveInfinity; // seconds the notice stays up
         public bool ShowNotice => Notice != null && NoticeLeft > 0;
+        /// <summary>One bit per level pickup, set while it is there to grab.</summary>
+        public ulong PickupsUp = ulong.MaxValue;
+        /// <summary>Items players dropped when they died.</summary>
+        public List<Drop> Drops = new List<Drop>();
+        /// <summary>Rockets in flight.</summary>
+        public List<Rocket> Rockets = new List<Rocket>();
         protected void Say(string notice, float seconds) { Notice = notice; NoticeLeft = seconds; }
         public abstract bool IsHost { get; }
         public abstract IList<Player> Players { get; }
@@ -49,7 +55,7 @@ namespace PineappleMadhouse
         public Player Local { get { var ps = Players; for (int i = 0; i < ps.Count; i++) if (ps[i].Id == LocalId) return ps[i]; return null; } }
         public Player Find(int id) { var ps = Players; for (int i = 0; i < ps.Count; i++) if (ps[i].Id == id) return ps[i]; return null; }
         public abstract void Update(float dt);
-        public abstract void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone);
+        public abstract void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone, Weapon weapon = Weapon.Rifle);
         public abstract void Swing(int victimId);
         public abstract void Close();
         public virtual void AddBot() { }
@@ -83,6 +89,7 @@ namespace PineappleMadhouse
             Level = new Level(map);
             packedMap = map.Pack();
             Match = new Match(Level, seed);
+            Drops = Match.Drops; Rockets = Match.Rockets;
             LocalId = Match.AddPlayer(NetX.CleanName(name), false).Id;
             if (!networked) return;
             var l = new EventBasedNetListener();
@@ -134,15 +141,19 @@ namespace PineappleMadhouse
             {
                 case Msg.State:
                 {
-                    byte seq = r.GetByte(); Vector3 pos = r.GetV3(); float yaw = r.GetFloat(), pitch = r.GetFloat(); byte wpn = r.GetByte();
+                    byte seq = r.GetByte(); Vector3 pos = r.GetV3(); float yaw = r.GetFloat(), pitch = r.GetFloat(); byte wpn = r.GetByte(); byte bits = r.GetByte();
                     if (seq != p.SpawnSeq || !p.Alive || !NetX.Finite(pos) || !float.IsFinite(yaw) || !float.IsFinite(pitch)) break;
-                    p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = wpn == 1 ? Weapon.Shillelagh : Weapon.Rifle;
+                    p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch;
+                    p.Weapon = wpn == 1 ? Weapon.Shillelagh : wpn == 2 && p.SmgAmmo > 0 ? Weapon.Smg : wpn == 3 && p.RocketAmmo > 0 ? Weapon.Rocket : Weapon.Rifle;
+                    p.Thrust = (bits & 1) != 0 && p.Boots;
                     break;
                 }
                 case Msg.Fire:
                 {
                     Vector3 from = r.GetV3(), to = r.GetV3(); int victim = r.GetSByte(); HitZone zone = (HitZone)r.GetByte();
-                    if (NetX.Finite(from) && NetX.Finite(to) && zone <= HitZone.Limb) Match.HandleShot(p, from, to, victim, zone);
+                    byte wb = r.GetByte();
+                    Weapon wpn = wb == (byte)Weapon.Smg ? Weapon.Smg : wb == (byte)Weapon.Rocket ? Weapon.Rocket : Weapon.Rifle;
+                    if (NetX.Finite(from) && NetX.Finite(to) && zone <= HitZone.Limb) Match.HandleShot(p, from, to, victim, zone, wpn);
                     break;
                 }
                 case Msg.Swing:
@@ -156,6 +167,7 @@ namespace PineappleMadhouse
             net?.PollEvents();
             NoticeLeft -= dt;
             Match.Tick(dt);
+            PickupsUp = Match.PickupsUp;
             foreach (var e in Match.Events)
             {
                 Events.Enqueue(e);
@@ -172,15 +184,21 @@ namespace PineappleMadhouse
                 w.Reset(); w.Put((byte)Msg.Snapshot); w.Put(Match.Ended); w.Put((byte)Match.Players.Count);
                 foreach (var p in Match.Players)
                 {
-                    w.Put((byte)p.Id); w.Put((byte)((p.Alive ? 1 : 0) | (p.IsBot ? 2 : 0) | ((int)p.Weapon << 2)));
-                    w.Put((byte)p.Health); w.Put((short)p.Kills); w.Put((short)p.Deaths); w.Put(p.SpawnSeq);
+                    w.Put((byte)p.Id); w.Put((byte)((p.Alive ? 1 : 0) | (p.IsBot ? 2 : 0) | ((int)p.Weapon << 2) | (p.Boots ? 16 : 0) | (p.Thrust ? 32 : 0)));
+                    w.Put((byte)p.Health); w.Put((byte)p.Armor); w.Put((short)p.Kills); w.Put((short)p.Deaths); w.Put(p.SpawnSeq);
                     w.Put(p.Pos); w.Put(p.Yaw); w.Put(p.Pitch); w.Put(p.Name, 16);
                 }
+                w.Put(PickupsUp);
+                w.Put((byte)Match.Drops.Count);
+                foreach (var d in Match.Drops) { w.Put((byte)d.Kind); w.Put(d.Pos); w.Put(d.TimeLeft); }
+                w.Put((byte)Math.Min(255, Match.Rockets.Count));
+                for (int i = 0; i < Match.Rockets.Count && i < 255; i++) { w.Put(Match.Rockets[i].Pos); w.Put(Match.Rockets[i].Vel); }
+                w.Put(Match.BarrelsUp);
                 net.SendToAll(w, DeliveryMethod.Sequenced);
             }
         }
 
-        public override void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone) => Match.HandleShot(Local, from, to, victimId, zone);
+        public override void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone, Weapon weapon = Weapon.Rifle) => Match.HandleShot(Local, from, to, victimId, zone, weapon);
         public override void Swing(int victimId) => Match.HandleSwing(Local, victimId);
         public override void AddBot() { Match.AddBot(); }
         public override void RemoveBot() { Match.RemoveBot(); }
@@ -286,12 +304,12 @@ namespace PineappleMadhouse
                     foreach (var p in players) p.Seen = false;
                     for (int i = 0; i < n; i++)
                     {
-                        int id = r.GetByte(); int flags = r.GetByte(); int health = r.GetByte(); int kills = r.GetShort(), deaths = r.GetShort();
+                        int id = r.GetByte(); int flags = r.GetByte(); int health = r.GetByte(); int armor = r.GetByte(); int kills = r.GetShort(), deaths = r.GetShort();
                         byte seq = r.GetByte(); Vector3 pos = r.GetV3(); float yaw = r.GetFloat(), pitch = r.GetFloat(); string nm = r.GetString(16);
                         Player p = Find(id);
                         bool fresh = p == null;
                         if (fresh) { p = new Player { Id = id, SpawnSeq = (byte)(seq - 1), RenderPos = pos, RenderYaw = yaw }; players.Add(p); }
-                        p.Seen = true; p.Name = nm; p.Alive = (flags & 1) != 0; p.IsBot = (flags & 2) != 0; p.Health = health; p.Kills = kills; p.Deaths = deaths;
+                        p.Seen = true; p.Name = nm; p.Alive = (flags & 1) != 0; p.IsBot = (flags & 2) != 0; p.Health = health; p.Armor = armor; p.Kills = kills; p.Deaths = deaths;
                         if (id == LocalId)
                         {
                             // We own our own movement. The host only places us when we (re)spawn.
@@ -300,11 +318,21 @@ namespace PineappleMadhouse
                         else
                         {
                             if (seq != p.SpawnSeq) p.RenderPos = pos;
-                            p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = (Weapon)((flags >> 2) & 1);
+                            p.Pos = pos; p.Yaw = yaw; p.Pitch = pitch; p.Weapon = (Weapon)((flags >> 2) & 3);
+                            p.Boots = (flags & 16) != 0; p.Thrust = (flags & 32) != 0;
                         }
                         p.SpawnSeq = seq;
                     }
                     players.RemoveAll(p => !p.Seen);
+                    PickupsUp = r.GetULong();
+                    int drops = r.GetByte();
+                    Drops.Clear();
+                    for (int i = 0; i < drops; i++) Drops.Add(new Drop { Kind = r.GetByte(), Pos = r.GetV3(), TimeLeft = r.GetFloat() });
+                    int rockets = r.GetByte();
+                    Rockets.Clear();
+                    for (int i = 0; i < rockets; i++) Rockets.Add(new Rocket { Pos = r.GetV3(), Vel = r.GetV3(), Life = 1 });
+                    ulong barrels = r.GetULong();
+                    if (Level != null) for (int i = 0; i < Level.BarrelUp.Length; i++) Level.BarrelUp[i] = (barrels >> i & 1) != 0;
                     break;
                 }
             }
@@ -313,6 +341,8 @@ namespace PineappleMadhouse
         public override void Update(float dt)
         {
             net.PollEvents();
+            // Fly rockets on between snapshots so they move smoothly.
+            foreach (var rk in Rockets) rk.Pos += rk.Vel * dt;
             // Reaching the host gets 8 seconds. Once it lets us in, a big map over a slow link gets longer.
             if (!Ready && Error == null)
             {
@@ -325,15 +355,15 @@ namespace PineappleMadhouse
             if (server != null && me != null && sendTimer <= 0)
             {
                 sendTimer = 1f / 30f;
-                w.Reset(); w.Put((byte)Msg.State); w.Put(me.SpawnSeq); w.Put(me.Pos); w.Put(me.Yaw); w.Put(me.Pitch); w.Put((byte)me.Weapon);
+                w.Reset(); w.Put((byte)Msg.State); w.Put(me.SpawnSeq); w.Put(me.Pos); w.Put(me.Yaw); w.Put(me.Pitch); w.Put((byte)me.Weapon); w.Put((byte)(me.Thrust ? 1 : 0));
                 server.Send(w, DeliveryMethod.Sequenced);
             }
         }
 
-        public override void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone)
+        public override void Fire(Vector3 from, Vector3 to, int victimId, HitZone zone, Weapon weapon = Weapon.Rifle)
         {
             if (server == null) return;
-            w.Reset(); w.Put((byte)Msg.Fire); w.Put(from); w.Put(to); w.Put((sbyte)victimId); w.Put((byte)zone);
+            w.Reset(); w.Put((byte)Msg.Fire); w.Put(from); w.Put(to); w.Put((sbyte)victimId); w.Put((byte)zone); w.Put((byte)weapon);
             server.Send(w, DeliveryMethod.ReliableOrdered);
         }
 

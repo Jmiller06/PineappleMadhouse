@@ -308,7 +308,7 @@ namespace PineappleMadhouse
     /// <summary>Synthesised sound effects. Silently does nothing if there is no audio device.</summary>
     public class Sfx
     {
-        public SoundEffect Shot, Reload, Bonk, Swing, Hit, Kill, Hurt, Jump, Pad, Dash, Death, Click;
+        public SoundEffect Shot, Reload, Bonk, Swing, Hit, Kill, Hurt, Jump, Pad, Dash, Death, Click, SmgShot, SmgReload, Pickup, Rocket, Launch, Boom;
         bool ok;
         /// <summary>The volume sliders. Every sound is scaled by Master and by the slider for its kind.</summary>
         public Settings Settings = new Settings();
@@ -332,9 +332,22 @@ namespace PineappleMadhouse
                 Pad = Make(0.5f, t => (float)Math.Sin(t * 2 * Math.PI * (180 + 500 * t + 40 * Math.Sin(t * 60))) * (1 - t / 0.5f) * 0.5f);
                 Dash = Make(0.25f, t => { lp += (noise() - lp) * 0.35f; return lp * (1 - t / 0.25f); });
                 Death = Make(0.6f, t => Math.Sign(Math.Sin(t * 2 * Math.PI * (440 * Math.Exp(-t * 3)))) * (1 - t / 0.6f) * 0.35f);
+                // A short, snappy crack: it plays a dozen times a second.
+                SmgShot = Make(0.13f, t => (noise() * (float)Math.Exp(-t * 40) + (float)Math.Sin(t * 2 * Math.PI * (900 * Math.Exp(-t * 25) + 120)) * (float)Math.Exp(-t * 30) * 0.7f) * 0.6f);
+                // Magazine out, magazine in, then the cocking handle slapped forward.
+                SmgReload = Make(1.0f, t => { float a = t < 0.06f ? 1 : t > 0.55f && t < 0.6f ? 1 : t > 0.82f && t < 0.87f ? 1.4f : 0; return (noise() * 0.45f + (float)Math.Sin(t * 3800) * 0.3f) * a; });
+                // A happy little arpeggio.
+                Pickup = Make(0.36f, t => (float)Math.Sin(t * 2 * Math.PI * (t < 0.09f ? 523 : t < 0.18f ? 659 : t < 0.27f ? 784 : 1047)) * (1 - t / 0.36f) * 0.45f);
+                // A rumbling roar, played back to back while the boots fire.
+                float rl = 0;
+                Rocket = Make(0.3f, t => { rl += (noise() - rl) * 0.18f; float env = Math.Min(1, t / 0.03f) * Math.Min(1, (0.3f - t) / 0.06f); return (rl * 1.6f + noise() * 0.15f) * env * 0.7f; });
+                // Launch: a thump and a hiss. Boom: a deep crack that rolls off.
+                float ll = 0, bl = 0;
+                Launch = Make(0.5f, t => { ll += (noise() - ll) * 0.3f; return ((float)Math.Sin(t * 2 * Math.PI * 70 * Math.Exp(-t * 6)) * (float)Math.Exp(-t * 18) + ll * (float)Math.Exp(-t * 4) * 0.9f) * 0.8f; });
+                Boom = Make(1.1f, t => { bl += (noise() - bl) * (0.04f + 0.3f * (float)Math.Exp(-t * 20)); return (bl * 3.2f * (float)Math.Exp(-t * 3.5f) + (float)Math.Sin(t * 2 * Math.PI * 45) * (float)Math.Exp(-t * 6) * 0.6f); });
                 Click = Make(0.04f, t => (float)Math.Sin(t * 2 * Math.PI * 900) * (1 - t / 0.04f) * 0.4f);
-                foreach (var x in new[] { Shot, Reload, Bonk, Swing }) kind[x] = 0;
-                foreach (var x in new[] { Jump, Pad, Dash }) kind[x] = 1;
+                foreach (var x in new[] { Shot, Reload, Bonk, Swing, SmgShot, SmgReload, Pickup, Launch, Boom }) kind[x] = 0;
+                foreach (var x in new[] { Jump, Pad, Dash, Rocket }) kind[x] = 1;
                 foreach (var x in new[] { Hit, Kill, Hurt, Death }) kind[x] = 2;
                 kind[Click] = 3;
                 ok = true;
