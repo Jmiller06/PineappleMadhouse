@@ -193,6 +193,7 @@ namespace PineappleMadhouse
                 foreach (var d in Match.Drops) { w.Put((byte)d.Kind); w.Put(d.Pos); w.Put(d.TimeLeft); }
                 w.Put((byte)Math.Min(255, Match.Rockets.Count));
                 for (int i = 0; i < Match.Rockets.Count && i < 255; i++) { w.Put(Match.Rockets[i].Pos); w.Put(Match.Rockets[i].Vel); }
+                w.Put(Match.BarrelsUp);
                 net.SendToAll(w, DeliveryMethod.Sequenced);
             }
         }
@@ -330,6 +331,8 @@ namespace PineappleMadhouse
                     int rockets = r.GetByte();
                     Rockets.Clear();
                     for (int i = 0; i < rockets; i++) Rockets.Add(new Rocket { Pos = r.GetV3(), Vel = r.GetV3(), Life = 1 });
+                    ulong barrels = r.GetULong();
+                    if (Level != null) for (int i = 0; i < Level.BarrelUp.Length; i++) Level.BarrelUp[i] = (barrels >> i & 1) != 0;
                     break;
                 }
             }

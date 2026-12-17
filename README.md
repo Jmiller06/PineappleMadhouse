@@ -40,6 +40,10 @@ Strafing in the air while turning builds speed, the way it does in the old arena
 
 - **Body armor (pickup, yellow star).** Adds 100 armor on top of your 100 health, and you wear a vest until it's used up. Armor takes damage before health does, so a full set means two rifle chest shots only strip it. It doesn't save you from a rifle headshot or a direct rocket hit: those still kill. In Madhouse there's one on each side walkway.
 
+### Exploding barrels
+
+The red barrels with the yellow caution stripes go up when shot: one rifle round or three SMG rounds does it, and so does any rocket or other explosion nearby. The blast is the same as a rocket's splash (up to 85 damage within 4 m, blocked by walls), shoves everyone nearby, and sets off other barrels in range a moment later, so they chain. Whoever set off the first barrel gets the kills. Barrels are solid (you can stand on them and hide behind them) and come back 30 seconds after they blow. Place them in the map editor with tool 8.
+
 ### Rocket boots (pickup)
 
 Steel-toed work boots with space-shuttle boosters, hovering over a green star. They last 30 seconds and hold 3 seconds of fuel, which tops back up while you're on the ground and off the boost. Hold **Shift** to keep a dash going at boost speed, or double jump and keep holding **Space** to fly straight up. Flames and smoke blast out of the back while they fire. If you die wearing them, they drop where you fell, still counting down, and vanish when their time runs out. An invisible barrier above the outer walls keeps fliers in the arena.
@@ -78,7 +82,7 @@ You fly around the arena and build it out of six kinds of piece: boxes, ramps, j
 | Input | Action |
 | --- | --- |
 | Hold right mouse, W A S D, E / Q | Look, fly, up / down. Shift flies faster. T jumps to a top view. |
-| 1 to 7 | Tools: select, box, ramp, pad, spawn, decor, pickup |
+| 1 to 8 | Tools: select, box, ramp, pad, spawn, decor, pickup, barrel |
 | Left drag (box, ramp) | Draw the footprint on whatever surface is under the mouse. A plain click makes a 2 by 2. |
 | Left click (pad, spawn, decor, pickup) | Place one |
 | Left click or drag (select) | Pick a piece, or drag it around. Clicking a copy picks the piece it came from. |

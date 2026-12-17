@@ -33,8 +33,8 @@ namespace PineappleMadhouse
             Check(!lvl.LineOfSight(new Vector3(12, 0.5f, 4), new Vector3(7, 0.5f, 4)), "ramps block shots");
 
             Console.WriteLine("Maps");
-            Check(lvl.Boxes.Count == 46 && lvl.Ramps.Count == 8 && lvl.Pads.Count == 4 && lvl.Decor.Count == 21,
-                $"built-in map expands four ways, centre pieces kept once ({lvl.Boxes.Count} boxes, {lvl.Ramps.Count} ramps, {lvl.Pads.Count} pads, {lvl.Decor.Count} decor)");
+            Check(lvl.Boxes.Count == 38 && lvl.Barrels.Count == 8 && lvl.Ramps.Count == 8 && lvl.Pads.Count == 4 && lvl.Decor.Count == 21,
+                $"built-in map expands four ways, centre pieces kept once ({lvl.Boxes.Count} boxes, {lvl.Barrels.Count} barrels, {lvl.Ramps.Count} ramps, {lvl.Pads.Count} pads, {lvl.Decor.Count} decor)");
             var mad = MapData.Madhouse();
             var back = MapData.FromJson(mad.ToJson());
             Check(back.ToJson() == mad.ToJson() && back.Pieces.Count == mad.Pieces.Count && back.Symmetry == Symmetry.Rotate4, "a map survives being saved and loaded");
@@ -161,6 +161,47 @@ namespace PineappleMadhouse
                 Fly(pm, a, v.Pos + new Vector3(0, 1.1f, 0));
                 var rd = pm.Drops.Find(d => d.Kind == Tuning.PickupRocket);
                 Check(!v.Alive && rd != null && rd.Ammo == 2, "a dropped launcher keeps its rockets");
+            }
+
+            Console.WriteLine("Exploding barrels");
+            {
+                // Two barrels side by side, players near them.
+                var bm = new MapData { Symmetry = Symmetry.None };
+                bm.Pieces.Add(new Piece { Type = PieceType.Spawn, Pos = new Vector3(0, 0, 15) });
+                bm.Pieces.Add(new Piece { Type = PieceType.Barrel, Pos = new Vector3(0, 0, 0) });
+                bm.Pieces.Add(new Piece { Type = PieceType.Barrel, Pos = new Vector3(2.5f, 0, 0) });
+                bm.Pieces.Add(new Piece { Type = PieceType.Barrel, Pos = new Vector3(15, 0, 0) });
+                var bl = new Level(MapData.FromJson(bm.ToJson()));
+                Check(bl.Barrels.Count == 3, "barrels save and load in map files");
+                Check(bl.Collides(new Vector3(0, 0, 0.3f)) && Math.Abs(bl.FloorBelow(new Vector3(0, 2, 0)) - Level.BarrelH) < 0.01f, "barrels are solid, and you can stand on one");
+                Check(!bl.LineOfSight(new Vector3(0, 0.6f, -5), new Vector3(0, 0.6f, 5)), "barrels block shots");
+                var mt = new Match(bl, 3);
+                Player a = mt.AddPlayer("A", false), v = mt.AddPlayer("V", false), far = mt.AddPlayer("F", false);
+                a.Pos = new Vector3(0, 0, 12); v.Pos = new Vector3(4.6f, 0, 0.8f); far.Pos = new Vector3(-8, 0, 0);
+                Vector3 eye = a.EyePos, aimAt = new Vector3(0, 0.6f, 0);
+                Hitbox.Trace(bl, mt.Players, a.Id, eye, Vector3.Normalize(aimAt - eye), false, out _, out Vector3 end);
+                mt.HandleShot(a, eye, end, -1, HitZone.None);
+                mt.Tick(0.05f);
+                Check(!bl.BarrelUp[0], "one rifle round sets a barrel off");
+                Check(bl.BarrelUp[1], "the barrel next to it hasn't gone yet...");
+                mt.Tick(0.3f);
+                Check(!bl.BarrelUp[1] && bl.BarrelUp[2], "...but goes a moment later in a chain, while one far off stays");
+                var kill = mt.Events.Find(e => e.Type == EvType.Kill);
+                Check(v.Health < 100 && far.Health == 100 && a.Health == 100, $"the chained blast hurts someone near it ({100 - v.Health + (v.Alive ? 0 : 100)} damage) and nobody far away");
+                mt.Tick(Tuning.BarrelRespawn + 0.1f);
+                Check(bl.BarrelUp[0] && bl.BarrelUp[1], $"barrels come back after {Tuning.BarrelRespawn} s");
+                a.SmgAmmo = 10; int sprays = 0;
+                while (bl.BarrelUp[2] && sprays < 5)
+                {
+                    Vector3 to = new Vector3(15, 0.6f, 0.45f);
+                    mt.HandleShot(a, a.EyePos, to, -1, HitZone.None, Weapon.Smg); sprays++; mt.Tick(0.05f);
+                }
+                Check(!bl.BarrelUp[2] && sprays == 3, $"three SMG rounds set one off ({sprays})");
+                v.Pos = new Vector3(1.2f, 0, -1.5f); v.Health = 100; v.Alive = true; v.Armor = 0;
+                a.RocketAmmo = 1; mt.Tick(Tuning.RocketInterval);
+                mt.FireRocket(a, a.EyePos, new Vector3(0, 0.6f, 0) - a.EyePos);
+                for (int i = 0; i < 120; i++) mt.Tick(1f / 60f);
+                Check(!bl.BarrelUp[0] && !bl.BarrelUp[1] && (!v.Alive || v.Health < 100), "a rocket sets barrels off too");
             }
 
             Console.WriteLine("Body armor");
@@ -325,7 +366,7 @@ namespace PineappleMadhouse
             Check(guestOnHost != null && guestOnHost.Name == "GUEST" && !guestOnHost.IsBot, "host knows the guest by name");
             if (client.Ready)
             {
-                Check(client.Level.Map.Name == "TEST MAP" && client.Level.Boxes.Count == host.Level.Boxes.Count && client.Level.Boxes.Count == 50, "guest receives the host's map");
+                Check(client.Level.Map.Name == "TEST MAP" && client.Level.Boxes.Count == host.Level.Boxes.Count && client.Level.Boxes.Count == 42 && client.Level.Barrels.Count == 8, "guest receives the host's map");
                 // Bots are shooting at the guest meanwhile, so keep asserting the position until it lands.
                 Pump(host, client, () => { if (client.Local != null) client.Local.Pos = new Vector3(1, 3, 1); return guestOnHost.Pos == new Vector3(1, 3, 1); });
                 Check(guestOnHost.Pos == new Vector3(1, 3, 1), "guest's movement reaches the host");

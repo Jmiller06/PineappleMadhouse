@@ -10,7 +10,7 @@ using Microsoft.Xna.Framework;
 
 namespace PineappleMadhouse
 {
-    public enum PieceType { Box, Ramp, Pad, Spawn, Decor, Pickup }
+    public enum PieceType { Box, Ramp, Pad, Spawn, Decor, Pickup, Barrel }
 
     /// <summary>How the pieces you place are copied around the centre of the arena.</summary>
     public enum Symmetry { None, Mirror, Mirror4, Rotate2, Rotate4 }
@@ -165,6 +165,9 @@ namespace PineappleMadhouse
                     case PieceType.Pickup:
                         o["kind"] = PickupNames[p.Kind]; o["pos"] = V(p.Pos);
                         break;
+                    case PieceType.Barrel:
+                        o["pos"] = V(p.Pos);
+                        break;
                 }
                 pieces.Add(o);
             }
@@ -239,6 +242,9 @@ namespace PineappleMadhouse
                                 p.Type = PieceType.Pickup; p.Pos = GetV(o["pos"], Vector3.Zero);
                                 p.Kind = IndexOf(PickupNames, GetS(o["kind"]), -1);
                                 if (p.Kind < 0) continue;
+                                break;
+                            case "barrel":
+                                p.Type = PieceType.Barrel; p.Pos = GetV(o["pos"], Vector3.Zero);
                                 break;
                             default: continue;
                         }
@@ -321,8 +327,9 @@ namespace PineappleMadhouse
             Box(13, 0, 11.5f, 14, 1, 12.5f, Tiles.Crate);
             Box(15, 0, 8, 20, 1.4f, 8.6f, Tiles.Hazard);
             Box(17, 0, 17, 19, 4.5f, 19, Tiles.Cow);
-            Box(9, 0, 16, 9.9f, 1.2f, 16.9f, Tiles.Barrel);
-            Box(7.6f, 0, 16.4f, 8.5f, 1.2f, 17.3f, Tiles.Barrel);
+            // Exploding barrels, in pairs so one sets off the other.
+            m.Pieces.Add(new Piece { Type = PieceType.Barrel, Pos = new Vector3(9.45f, 0, 16.45f) });
+            m.Pieces.Add(new Piece { Type = PieceType.Barrel, Pos = new Vector3(8.05f, 0, 16.85f) });
             // Side walkway with a tunnel beneath it, running along each outer wall.
             Box(20, 2.6f, -10, 24, 3, 10, Tiles.Metal);
             Box(20, 0, -10, 20.4f, 2.6f, -1.5f, Tiles.Tunnel);

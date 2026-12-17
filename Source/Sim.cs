@@ -6,7 +6,7 @@ namespace PineappleMadhouse
 {
     public enum Weapon : byte { Rifle, Shillelagh, Smg, Rocket }
     public enum HitZone : byte { None, Head, Chest, Limb }
-    public enum KillKind : byte { Headshot, Rifle, Bonk, Backstab, Smg, Rocket, Splash }
+    public enum KillKind : byte { Headshot, Rifle, Bonk, Backstab, Smg, Rocket, Splash, Barrel }
     public enum EvType : byte { Shot, Swing, Hurt, Kill, Pickup, Explode }
 
     public struct GameEvent
@@ -49,6 +49,10 @@ namespace PineappleMadhouse
         public const float RocketInterval = 0.9f, RocketSpeed = 30f, RocketLife = 4f;
         public const float BlastRadius = 4f, BlastPush = 13f;
         public const int BlastMax = 85, BlastMin = 15;
+        // Exploding barrels: a rifle round sets one off, the SMG takes three. They go up like a rocket, set off other barrels
+        // in the blast a moment later, and come back after a while.
+        public const int BarrelHealth = 40;
+        public const float BarrelChain = 0.18f, BarrelRespawn = 30f;
 
         /// <summary>Splash damage at a distance from the blast: 85 right next to it, down to 15 at the edge.</summary>
         public static int BlastDamage(float dist) => dist >= BlastRadius ? 0 : (int)Math.Round(MathHelper.Lerp(BlastMax, BlastMin, dist / BlastRadius));
@@ -352,6 +356,11 @@ namespace PineappleMadhouse
         public readonly List<Rocket> Rockets = new List<Rocket>();
         /// <summary>The most dropped items on the floor at once; the oldest goes first.</summary>
         public const int MaxDrops = 24;
+        /// <summary>Each barrel's health, the delay before one already set off goes up (-1 when it isn't burning), who set
+        /// it off, and how long until a blown-up one comes back.</summary>
+        public readonly int[] BarrelHp; public readonly float[] BarrelFuse, BarrelBack; public readonly int[] BarrelBy;
+        /// <summary>One bit per barrel, set while it is standing. Sent to guests in every snapshot.</summary>
+        public ulong BarrelsUp { get { ulong b = 0; for (int i = 0; i < Level.BarrelUp.Length; i++) if (Level.BarrelUp[i]) b |= 1UL << i; return b; } }
         /// <summary>Seconds until each of the level's pickups comes back. 0 means it is there to grab.</summary>
         public readonly float[] PickupTimer;
 
@@ -363,7 +372,54 @@ namespace PineappleMadhouse
 
         static readonly string[] BotNames = { "SIR BONKSALOT", "COL. MANGO", "DJ FLAMINGO", "TIKI TIM", "COCONUT CARL", "LADY GUAVA", "BARON FRUIT", "CAPTAIN CRATE", "PINA COLLIDER", "DUCK NORRIS", "MR. WHIFFY", "LEAFY GREG" };
 
-        public Match(Level level, int seed = 0) { Level = level; Rng = seed == 0 ? new Random() : new Random(seed); PickupTimer = new float[level.Pickups.Count]; }
+        public Match(Level level, int seed = 0) { Level = level; Rng = seed == 0 ? new Random() : new Random(seed); PickupTimer = new float[level.Pickups.Count];
+            int nb = level.Barrels.Count;
+            BarrelHp = new int[nb]; BarrelFuse = new float[nb]; BarrelBack = new float[nb]; BarrelBy = new int[nb];
+            ResetBarrels();
+        }
+
+        void ResetBarrels()
+        {
+            for (int i = 0; i < BarrelHp.Length; i++) { BarrelHp[i] = Tuning.BarrelHealth; BarrelFuse[i] = -1; BarrelBack[i] = 0; Level.BarrelUp[i] = true; }
+        }
+
+        /// <summary>Hurts a standing barrel; when its health runs out it is lit and goes up a moment later.</summary>
+        public void HitBarrel(int i, int amount, Player by, float fuse = 0.02f)
+        {
+            if (i < 0 || i >= BarrelHp.Length || !Level.BarrelUp[i] || BarrelFuse[i] >= 0) return;
+            BarrelHp[i] -= amount;
+            if (BarrelHp[i] > 0) return;
+            BarrelFuse[i] = fuse; BarrelBy[i] = by?.Id ?? -1;
+        }
+
+        void UpdateBarrels(float dt)
+        {
+            for (int i = 0; i < BarrelHp.Length; i++)
+            {
+                if (BarrelFuse[i] >= 0)
+                {
+                    BarrelFuse[i] -= dt;
+                    if (BarrelFuse[i] > 0) continue;
+                    BarrelFuse[i] = -1; Level.BarrelUp[i] = false; BarrelBack[i] = Tuning.BarrelRespawn;
+                    Explode(Level.Barrels[i].Pos + new Vector3(0, Level.BarrelH * 0.5f, 0), Find(BarrelBy[i]), null, KillKind.Barrel);
+                }
+                else if (!Level.BarrelUp[i])
+                {
+                    BarrelBack[i] -= dt;
+                    if (BarrelBack[i] > 0) continue;
+                    // Wait for anyone standing in the way to move.
+                    bool blocked = false;
+                    foreach (var p in Players)
+                    {
+                        if (!p.Alive) continue;
+                        Vector3 mn = Level.Barrels[i].Min, mx = Level.Barrels[i].Max;
+                        if (p.Pos.X + Tuning.HalfW > mn.X && p.Pos.X - Tuning.HalfW < mx.X && p.Pos.Z + Tuning.HalfW > mn.Z && p.Pos.Z - Tuning.HalfW < mx.Z
+                            && p.Pos.Y < mx.Y && p.Pos.Y + Tuning.Height > mn.Y) blocked = true;
+                    }
+                    if (!blocked) { Level.BarrelUp[i] = true; BarrelHp[i] = Tuning.BarrelHealth; }
+                }
+            }
+        }
 
         public Player Find(int id) { for (int i = 0; i < Players.Count; i++) if (Players[i].Id == id) return Players[i]; return null; }
         public int BotCount { get { int n = 0; foreach (var p in Players) if (p.IsBot) n++; return n; } }
@@ -421,6 +477,7 @@ namespace PineappleMadhouse
             if (Ended) return;
             for (int i = 0; i < PickupTimer.Length; i++) if (PickupTimer[i] > 0) PickupTimer[i] = Math.Max(0, PickupTimer[i] - dt);
             UpdateRockets(dt);
+            UpdateBarrels(dt);
             for (int i = Drops.Count - 1; i >= 0; i--)
             {
                 if (Drops[i].Kind != Tuning.PickupBoots) continue;
@@ -548,6 +605,13 @@ namespace PineappleMadhouse
                 shooter.LastShot = Time;
             }
             Events.Add(new GameEvent { Type = EvType.Shot, A = shooter.Id, Kind = (byte)weapon, P1 = from, P2 = to });
+            // A shot that ends on a barrel hurts it. Shooters report where their shot stopped, so look for a barrel there.
+            if (NetX.Finite(from) && NetX.Finite(to) && to != from)
+            {
+                Vector3 d = to - from; float len = d.Length(); d /= len;
+                int b = Level.RaycastBarrels(from, d, len + 0.3f, out float tb);
+                if (b >= 0 && tb > len - 0.4f) HitBarrel(b, smg ? Tuning.SmgChest : Tuning.ChestDamage, shooter);
+            }
             Player v = Find(victimId);
             if (v == null || v == shooter || !v.Alive || zone == HitZone.None) return;
             // Light sanity check on what the shooter claims: the shot has to end near the victim.
@@ -613,10 +677,17 @@ namespace PineappleMadhouse
         /// A rocket goes off: whoever it hit directly dies, other enemies in the blast take splash damage if the blast can
         /// reach them, and bots get shoved (players shove themselves when they hear the event).
         /// </summary>
-        void Explode(Vector3 at, Player owner, Player direct)
+        void Explode(Vector3 at, Player owner, Player direct, KillKind splash = KillKind.Splash)
         {
             Events.Add(new GameEvent { Type = EvType.Explode, A = owner?.Id ?? -1, P1 = at });
             if (Ended) return;
+            // Barrels caught in the blast go up a moment later, so a row of them goes off one after another.
+            for (int i = 0; i < Level.Barrels.Count; i++)
+            {
+                if (!Level.BarrelUp[i]) continue;
+                Vector3 c = Level.Barrels[i].Pos + new Vector3(0, Level.BarrelH * 0.5f, 0);
+                if (Vector3.Distance(c, at) < Tuning.BlastRadius) HitBarrel(i, 1000, owner, Tuning.BarrelChain + (float)Rng.NextDouble() * 0.08f);
+            }
             foreach (var p in Players.ToArray())
             {
                 if (!p.Alive) continue;
@@ -626,7 +697,7 @@ namespace PineappleMadhouse
                 Vector3 chest = p.Pos + new Vector3(0, 1.1f, 0);
                 float dist = Vector3.Distance(at, chest);
                 if (dist >= Tuning.BlastRadius || !Level.LineOfSight(at + Vector3.Normalize(chest - at) * 0.1f, chest)) continue;
-                Damage(p, owner, Tuning.BlastDamage(dist), KillKind.Splash);
+                Damage(p, owner, Tuning.BlastDamage(dist), splash);
             }
         }
 
@@ -652,7 +723,7 @@ namespace PineappleMadhouse
             Ended = false;
             foreach (var p in Players) { p.Kills = 0; p.Deaths = 0; p.Alive = false; }
             Array.Clear(PickupTimer, 0, PickupTimer.Length);
-            Drops.Clear(); Rockets.Clear();
+            Drops.Clear(); Rockets.Clear(); ResetBarrels();
             foreach (var p in Players) Spawn(p);
         }
     }

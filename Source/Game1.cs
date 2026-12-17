@@ -67,7 +67,7 @@ namespace PineappleMadhouse
         string nameText = "PLAYER", addrText = "127.0.0.1", menuError = "";
         int focus;
 
-        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup|boots|rocket|drops|blast|launcher|armor] [frames]: renders a frame to a file and exits. Used for testing.
+        // --demo <png> [game|top|score|pause|menu|editor|smg|pickup|boots|rocket|drops|blast|launcher|armor|barrels|kaboom] [frames]: renders a frame to a file and exits. Used for testing.
         readonly string demoPath, demoMode = "game";
         readonly int demoFrames = 240;
         int frame;
@@ -122,7 +122,7 @@ namespace PineappleMadhouse
                     m.Drops.Add(new Drop { Kind = Tuning.PickupSmg, Pos = new Vector3(-1.6f, 0, -1.2f), Ammo = 41 });
                     m.Drops.Add(new Drop { Kind = Tuning.PickupBoots, Pos = new Vector3(0.9f, 0, -2.4f), TimeLeft = 18 });
                 }
-                else if (demoMode != "pickup" && demoMode != "boots" && demoMode != "smg" && demoMode != "drops" && demoMode != "blast" && demoMode != "launcher") for (int i = 0; i < 7; i++) session.AddBot();
+                else if (demoMode != "pickup" && demoMode != "boots" && demoMode != "smg" && demoMode != "drops" && demoMode != "blast" && demoMode != "launcher" && demoMode != "barrels" && demoMode != "kaboom") for (int i = 0; i < 7; i++) session.AddBot();
             }
         }
 
@@ -234,6 +234,13 @@ namespace PineappleMadhouse
         void UpdatePlaying(float dt)
         {
             session.Update(dt);
+            if (demoMode == "kaboom" && frame == demoFrames - 14)
+            {
+                // Screenshot: set off the nearer barrel of a pair, and catch the second one going up from the first.
+                var m = ((HostSession)session).Match;
+                for (int i = 0; i < session.Level.Barrels.Count; i++)
+                    if (Vector3.Distance(session.Level.Barrels[i].Pos, new Vector3(9.45f, 0, 16.45f)) < 0.1f) m.HitBarrel(i, 1000, session.Local);
+            }
             if (demoMode == "armor" && session.Players.Count > 1)
             {
                 // Screenshot: the armor pickup on a walkway, and a bot wearing some next to it.
@@ -597,7 +604,7 @@ namespace PineappleMadhouse
                 case EvType.Kill:
                 {
                     var kind = (KillKind)e.Kind;
-                    string verb = kind == KillKind.Headshot ? "DOMED" : kind == KillKind.Rifle ? "PERFORATED" : kind == KillKind.Smg ? "SPRAYED" : kind == KillKind.Rocket ? "ROCKETED" : kind == KillKind.Splash ? "BLASTED" : kind == KillKind.Backstab ? "BACK-BONKED" : "BONKED";
+                    string verb = kind == KillKind.Headshot ? "DOMED" : kind == KillKind.Rifle ? "PERFORATED" : kind == KillKind.Smg ? "SPRAYED" : kind == KillKind.Rocket ? "ROCKETED" : kind == KillKind.Splash ? "BLASTED" : kind == KillKind.Barrel ? "BARRELED" : kind == KillKind.Backstab ? "BACK-BONKED" : "BONKED";
                     string an = a?.Name ?? "SOMEONE", bn = b?.Name ?? "SOMEONE";
                     feed.Insert(0, new FeedLine { Text = an + " " + verb + " " + bn, Color = e.A == me.Id ? new Color(120, 255, 140) : e.B == me.Id ? new Color(255, 120, 120) : Color.White, Life = 6 });
                     if (feed.Count > 6) feed.RemoveAt(6);

@@ -39,6 +39,8 @@ namespace PineappleMadhouse
     public struct Decor { public int Kind; public Vector3 Pos; public float Yaw; }
     public struct SpawnPoint { public Vector3 Pos; public float Yaw; }
     public struct PickupSpot { public int Kind; public Vector3 Pos; }
+    /// <summary>An exploding barrel standing with its base centred on Pos.</summary>
+    public struct BarrelSpot { public Vector3 Pos; public Vector3 Min => Pos + new Vector3(-Level.BarrelR, 0, -Level.BarrelR); public Vector3 Max => Pos + new Vector3(Level.BarrelR, Level.BarrelH, Level.BarrelR); }
 
     /// <summary>A map made solid: its pieces copied by its symmetry, plus the floor and outer walls.</summary>
     public class Level
@@ -53,8 +55,13 @@ namespace PineappleMadhouse
         public readonly List<PickupSpot> Pickups = new List<PickupSpot>();
         /// <summary>The most pickups a level has after symmetry copies them. Their state travels as one 64-bit mask.</summary>
         public const int MaxPickups = 64;
+        /// <summary>Exploding barrels. They are solid and block shots while they stand; BarrelUp says which ones do.</summary>
+        public readonly List<BarrelSpot> Barrels = new List<BarrelSpot>();
+        public bool[] BarrelUp = new bool[0];
+        public const int MaxBarrels = 64;
+        public const float BarrelR = 0.45f, BarrelH = 1.2f;
         /// <summary>For each box, ramp, pad, spawn and decor: the index in Map.Pieces it came from, or -1 for the floor and walls.</summary>
-        public readonly List<int> BoxSource = new List<int>(), RampSource = new List<int>(), PadSource = new List<int>(), SpawnSource = new List<int>(), DecorSource = new List<int>(), PickupSource = new List<int>();
+        public readonly List<int> BoxSource = new List<int>(), RampSource = new List<int>(), PadSource = new List<int>(), SpawnSource = new List<int>(), DecorSource = new List<int>(), PickupSource = new List<int>(), BarrelSource = new List<int>();
 
         public Level() : this(MapData.Madhouse()) { }
 
@@ -89,12 +96,17 @@ namespace PineappleMadhouse
                             Spawns.Add(new SpawnPoint { Pos = p.Pos, Yaw = p.HasYaw ? p.Yaw : (float)Math.Atan2(p.Pos.X, p.Pos.Z) });
                             SpawnSource.Add(i); break;
                         case PieceType.Decor: Decor.Add(new Decor { Kind = p.Kind, Pos = p.Pos, Yaw = p.Yaw }); DecorSource.Add(i); break;
+                        case PieceType.Barrel:
+                            if (Barrels.Count < MaxBarrels) { Barrels.Add(new BarrelSpot { Pos = p.Pos }); BarrelSource.Add(i); }
+                            break;
                         case PieceType.Pickup:
                             if (Pickups.Count < MaxPickups) { Pickups.Add(new PickupSpot { Kind = p.Kind, Pos = p.Pos }); PickupSource.Add(i); }
                             break;
                     }
                 }
             }
+            BarrelUp = new bool[Barrels.Count];
+            for (int i = 0; i < BarrelUp.Length; i++) BarrelUp[i] = true;
             float top = WallH + 500;
             barriers.Add(new Box(-H - 1, WallH, -H - 1, -H, top, H + 1, Tiles.Wall));
             barriers.Add(new Box(H, WallH, -H - 1, H + 1, top, H + 1, Tiles.Wall));
@@ -120,6 +132,13 @@ namespace PineappleMadhouse
                 Box b = Boxes[i];
                 if (x1 > b.Min.X + e && x0 < b.Max.X - e && z1 > b.Min.Z + e && z0 < b.Max.Z - e && y1 > b.Min.Y + e && y0 < b.Max.Y - e)
                 { hit = b; return true; }
+            }
+            for (int i = 0; i < Barrels.Count; i++)
+            {
+                if (!BarrelUp[i]) continue;
+                Vector3 mn = Barrels[i].Min, mx = Barrels[i].Max;
+                if (x1 > mn.X + e && x0 < mx.X - e && z1 > mn.Z + e && z0 < mx.Z - e && y1 > mn.Y + e && y0 < mx.Y - e)
+                { hit = new Box(mn.X, mn.Y, mn.Z, mx.X, mx.Y, mx.Z, Tiles.Barrel); return true; }
             }
             for (int i = 0; i < barriers.Count; i++)
             {
@@ -155,6 +174,12 @@ namespace PineappleMadhouse
                 Box b = Boxes[i];
                 if (x1 > b.Min.X && x0 < b.Max.X && z1 > b.Min.Z && z0 < b.Max.Z && b.Max.Y <= feet.Y + tol) best = Math.Max(best, b.Max.Y);
             }
+            for (int i = 0; i < Barrels.Count; i++)
+            {
+                if (!BarrelUp[i]) continue;
+                Vector3 mn = Barrels[i].Min, mx = Barrels[i].Max;
+                if (x1 > mn.X && x0 < mx.X && z1 > mn.Z && z0 < mx.Z && mx.Y <= feet.Y + tol) best = Math.Max(best, mx.Y);
+            }
             float rh = RampHeight(feet.X, feet.Z, feet.Y);
             if (rh <= feet.Y + tol) best = Math.Max(best, rh);
             return best;
@@ -183,6 +208,7 @@ namespace PineappleMadhouse
             t = maxDist; bool hit = false;
             for (int i = 0; i < Boxes.Count; i++)
                 if (RayBox(o, d, Boxes[i].Min, Boxes[i].Max, out float tn, out _) && tn < t) { t = tn; hit = true; }
+            if (RaycastBarrels(o, d, t, out float tb) >= 0) { t = tb; hit = true; }
             for (int i = 0; i < Ramps.Count; i++)
             {
                 Ramp r = Ramps[i];
@@ -209,6 +235,15 @@ namespace PineappleMadhouse
                 }
             }
             return hit;
+        }
+
+        /// <summary>The standing barrel a ray meets first within maxDist, or -1.</summary>
+        public int RaycastBarrels(Vector3 o, Vector3 d, float maxDist, out float t)
+        {
+            t = maxDist; int best = -1;
+            for (int i = 0; i < Barrels.Count; i++)
+                if (BarrelUp[i] && RayBox(o, d, Barrels[i].Min, Barrels[i].Max, out float tn, out _) && tn < t) { t = tn; best = i; }
+            return best;
         }
 
         public bool LineOfSight(Vector3 a, Vector3 b)

@@ -29,6 +29,11 @@ namespace PineappleMadhouse
             {
                 eye = edCam; camYaw = edYaw; camPitch = edPitch;
             }
+            else if (demoMode == "barrels" || demoMode == "kaboom")
+            {
+                eye = new Vector3(12.6f, 1.8f, 15.0f);
+                camYaw = Tuning.YawTo(new Vector3(8.8f, 0.6f, 16.6f) - eye); camPitch = -0.17f;
+            }
             else if (demoMode == "armor")
             {
                 eye = new Vector3(19.6f, 4.9f, 2.6f);
@@ -87,13 +92,13 @@ namespace PineappleMadhouse
 
             DrawWorld(view, proj, eye, me);
             if (screen == Screen.Editor) DrawEditorWorld(view, proj);
-            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup" && demoMode != "drops" && demoMode != "launcher" && demoMode != "armor" && demoMode != "boots" && demoMode != "rocket") DrawViewModel(view, aspect);
+            if (me != null && me.Alive && demoMode != "top" && demoMode != "pickup" && demoMode != "drops" && demoMode != "launcher" && demoMode != "armor" && demoMode != "barrels" && demoMode != "kaboom" && demoMode != "boots" && demoMode != "rocket") DrawViewModel(view, aspect);
 
             sb.Begin(samplerState: SamplerState.PointClamp);
             if (screen == Screen.Menu) { if (optionsOpen) DrawOptions(); else DrawMenu(); }
             else if (screen == Screen.Connecting) { Panel(new Rectangle(0, VH / 2 - 30 * UiScale, VW, 60 * UiScale)); TextC(session is ClientSession cs && cs.Connected ? "GETTING THE MAP FROM THE HOST..." : "KNOCKING ON " + addrText + " ...", VH / 2 - 8 * UiScale, 2, Color.White); TextC("ESC TO GIVE UP", VH / 2 + 12 * UiScale, 1, Color.Gray); }
             else if (screen == Screen.Editor) DrawEditorUi(view, proj);
-            else if (me != null && demoMode != "pickup" && demoMode != "drops" && demoMode != "boots" && demoMode != "rocket" && demoMode != "launcher" && demoMode != "armor") DrawHud(me, view, proj);
+            else if (me != null && demoMode != "pickup" && demoMode != "drops" && demoMode != "boots" && demoMode != "rocket" && demoMode != "launcher" && demoMode != "armor" && demoMode != "barrels" && demoMode != "kaboom") DrawHud(me, view, proj);
             sb.End();
             uiClick = false;
 
@@ -139,6 +144,7 @@ namespace PineappleMadhouse
             foreach (var p in lvl.Pads)
                 batch.Box(Matrix.Identity, new Vector3(p.X - p.Half, p.Y, p.Z - p.Half), new Vector3(p.X + p.Half, p.Y + 0.06f, p.Z + p.Half), Tiles.Pad, new Color(pulse, pulse, pulse));
             foreach (var d in lvl.Decor) DrawDecor(d);
+            for (int i = 0; i < lvl.Barrels.Count; i++) if (lvl.BarrelUp[i]) DrawBarrel(lvl.Barrels[i]);
             ulong up = screen == Screen.Playing ? session.PickupsUp : ulong.MaxValue;
             for (int i = 0; i < lvl.Pickups.Count; i++) DrawPickup(lvl.Pickups[i], (up >> i & 1) != 0, i);
             if (screen == Screen.Playing)
@@ -326,6 +332,16 @@ namespace PineappleMadhouse
                 batch.Box(nz, new Vector3(-0.034f, -0.034f, 0.08f), new Vector3(0.034f, 0.034f, 0.08f + len), Tiles.White, new Color(255, 120, 20));
                 batch.Box(nz, new Vector3(-0.02f, -0.02f, 0.07f), new Vector3(0.02f, 0.02f, 0.08f + len * 0.6f), Tiles.White, new Color(255, 240, 160));
             }
+        }
+
+        /// <summary>An exploding barrel: the red barrel texture with the yellow caution stripes, and dark rims top and bottom.</summary>
+        void DrawBarrel(BarrelSpot b)
+        {
+            batch.Box(Matrix.Identity, b.Min, b.Max, Tiles.Barrel, Color.White, 0, Tiles.Hazard);
+            Color rim = new Color(70, 20, 20);
+            float r = Level.BarrelR + 0.015f;
+            batch.Box(Matrix.Identity, b.Pos + new Vector3(-r, 0, -r), b.Pos + new Vector3(r, 0.06f, r), Tiles.White, rim);
+            batch.Box(Matrix.Identity, b.Pos + new Vector3(-r, Level.BarrelH - 0.06f, -r), b.Pos + new Vector3(r, Level.BarrelH + 0.005f, r), Tiles.White, rim);
         }
 
         /// <summary>Star colours: green for power-ups you wear for a while, yellow for armor, blue for weapons.</summary>
